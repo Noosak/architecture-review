@@ -1,0 +1,68 @@
+---
+name: interrogate
+description: "Run an adversarial multi-reviewer code review to stress-test changes and surface blind spots. Use for 'interrogate', 'adversarial review', 'challenge this', 'stress test this code', 'find blind spots', or 'tear this apart'."
+---
+
+# Interrogate
+
+Spawn independent adversarial reviewers to challenge code changes, then synthesize a pragmatic senior-engineer verdict. Do NOT auto-apply changes unless the user asks after seeing the verdict.
+
+## Step 1. Scope
+
+Identify what to review from context:
+
+- If the user points at specific files or a diff, use that.
+- If on a feature branch or dirty working tree, gather `git diff` (and/or `git diff main...HEAD`) for the full changeset.
+- Include any surrounding context files the reviewers need to trace callers, invariants, or contracts.
+
+## Step 2. Intent
+
+Before spawning reviewers, state the intent in one clear paragraph from the user's message, commit messages, and code. If you are unsure about the intent, clarify with the user first.
+
+## Step 3. Spawn Reviewers
+
+Launch 2 independent read-only reviewers in parallel (e.g., via read-only research subagents or parallel verifier workers):
+
+- **Reviewer A (Deep correctness & architecture)**: `Model: "inherit"` (or `"pro"`), focusing on invariants, concurrency/state transitions, edge cases, and boundary contracts.
+- **Reviewer B (Fast adversarial & failure modes)**: `Model: "flash"` (or a second independent model if in `/swarm`), focusing on regression paths, error handling, security/resource leaks, and maintainability traps.
+
+Read `references/reviewer-prompt.md`, `references/rubric.md`, and `references/code-quality-review.md`, and fill in the template for every reviewer with the stated intent, the diff or file contents, and both rubrics.
+
+**Optional Domain Lens (High-Risk Systems Changes Only)**: When the diff crosses repository/protocol wire boundaries or touches hot-path memory/latency budgets, append one short domain checklist to Reviewer A's prompt covering: (1) cross-repo wire/ABI compatibility, (2) bounded queues/allocations/memory budgets, and (3) link to any anchored Z3/TLA+ invariants (`arch-boundary-audit`) or `blast-radius` proof ladder gaps. Skip this lens for routine local edits.
+
+## Step 4. Synthesize
+
+When all reviewers return, merge findings that describe the same underlying issue and note which reviewer(s) raised each one. Independent agreement across reviewers is the highest signal. Note explicit disagreements as context for the verdict.
+
+## Step 5. Lead Judgment
+
+Act as the lead reviewer — a pragmatic senior engineer, not a passive aggregator. Read `references/lead-judgment.md` and place every finding into one of four buckets with the source reviewer(s) and a one-line rationale:
+
+- **Act On**: Real issues affecting correctness, security, performance, or maintainability given the actual goals. Would block shipping.
+- **Consider**: Legitimate tradeoffs worth the user's attention, but not obvious blockers.
+- **Noted**: Technically valid but low-impact or context-dependent right now.
+- **Dismissed**: Wrong, hypothetical, nitpicky, or missing codebase context — explain why so the user can override if desired.
+
+## Output Format
+
+### Intent
+> [Stated intent paragraph from Step 2]
+
+### Reviewers
+- Reviewer A ([model/role]): [N findings]
+- Reviewer B ([model/role]): [N findings]
+
+### Act On
+[Each: location, problem, which reviewer(s) raised it, why it matters.]
+
+### Consider
+[Each: location, problem, tradeoff.]
+
+### Noted
+[Brief list.]
+
+### Dismissed
+[Each with a brief rationale.]
+
+### Agreement Map
+[Where reviewers agreed or diverged, and what that pattern reveals.]

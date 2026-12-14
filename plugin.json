@@ -1,0 +1,13 @@
+{
+  "name": "architecture-review",
+  "displayName": "Systems Architecture & Engineering Review",
+  "version": "1.0.0",
+  "description": "Portable systems architecture design, production readiness, adversarial code review (interrogate), blast-radius proof ladder, benchmark vetting, decision trail logging, and engineering rigor rules.",
+  "suggestedPrompts": [
+    "Design the subsystem boundaries and ADR with layer ranks and core invariants",
+    "Run an adversarial interrogate review and blast-radius proof check on this diff",
+    "Audit production readiness and benchmark methodology before release"
+  ],
+  "author": "Noosak",
+  "repository": "https://github.com/Noosak/architecture-review"
+}
