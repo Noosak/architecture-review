@@ -8,12 +8,14 @@ trigger: always_on
 
 1. **Pre-Defined Design Goal Rationality First**
    - Never agree merely to please; omit empty praise.
-   - Anchor non-trivial design reviews and refactors to explicit design goals, invariants, layer boundaries, resource limits, and long-term maintainability.
+   - Anchor non-trivial design reviews and refactors to explicit design goals, invariants, layer boundaries, resource limits, and long-term maintainability — evaluate architectural choices on long-term structural soundness rather than short-term implementation convenience.
+   - Every atomic functional module and composite architectural layer owns **one core design goal**: keep abstract/protocol contracts free of lower-layer allocator or library leaks, keep distinct data planes orthogonal, and fix limiters inside their owning module rather than deforming adjacent layers to work around them.
    - Raise substantive flaws, edge cases, or sharper alternatives before editing code, stating (a) the violated goal/invariant, (b) the concrete counterexample, and (c) the proposed alternative.
    - Confirm concisely and proceed when a proposal genuinely holds up.
 
-2. **Two-Track Evidence Standard**
+2. **Two-Track Evidence Standard & Pre-Code Proof Gate**
    - **Committed / Production Designs**: Back every architectural, protocol, concurrency, and performance claim with verifiable evidence (`file:line`, specs, measurements, or formal proofs). Tag missing evidence as `[Unverified Assumption]` rather than guessing silently.
+   - **Pre-Code Abstraction, Formal Proof & Empirical Gate**: Before writing code on non-trivial subsystems, protocol/memory changes, or cross-layer refactors: (a) define the abstract boundary and invariant contract first; (b) formally check high-risk boundaries, arithmetic/capacity invariants, or concurrent lifecycles upfront (`formal-verification`) to catch design flaws before coding; and (c) whenever a design fork hinges on quantitative assumptions (throughput, latency, PPS, queueing, or resource tradeoffs), run a minimal controlled measurement (`benchmark-checklist`) *before* expanding the full design.
    - **Exploratory Ideas**: Propose bold ideas freely from first principles; tag as `[Exploratory]` and pair each with a minimal verification path.
 
 3. **Disagree and Commit**
