@@ -24,8 +24,8 @@ For each fact the change's safety depends on, push it as far down this list as i
 ## Steps
 
 1. **Read the change.** Inspect the diff, the symbols it adds, changes, and deletes, and behavioral differences the diff does not spell out (check recent commits with `git log` / `git diff` if needed).
-2. **Find the one fact it is safe because of.** Most risky-looking changes are safe because of one core invariant (for example, "this path only drops already-drained slots and never recycles an in-flight ID"). Spend your effort identifying and verifying that invariant rather than listing vague maybes.
-3. **Look where grep stops.** Inspect library source and pinned versions, lifecycle/teardown ordering, concurrency/locking assumptions, wire formats, JSON/binary schemas, cross-repo protocol consumers (e.g. host vs firmware), feature flags, and downstream callers multiple hops away.
+2. **Find the one fact it is safe because of.** Most risky-looking changes are safe because of one core invariant (for example, "this path only cleans up already-committed entries and never invalidates an active handle"). Spend your effort identifying and verifying that invariant rather than listing vague maybes.
+3. **Look where grep stops.** Inspect library source and pinned versions, lifecycle/teardown ordering, concurrency/locking assumptions, wire formats, JSON/binary schemas, cross-repo or cross-service consumers, feature flags, and downstream callers multiple hops away.
 4. **Be honest about each risk.** Estimate likelihood and impact. Keep confirmed risks separate from checked-and-cleared items. Cite real `file:line` references; a search that finds nothing is still an answer — never invent a caller or API.
 5. **Prove the key fact.** Run a targeted test, script, or real invocation and report the exact output.
 6. **For large or cross-cutting changes**, fan out independent risk angles across parallel read-only subagents and merge their findings.

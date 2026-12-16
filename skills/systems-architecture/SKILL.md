@@ -1,6 +1,6 @@
 ---
 name: systems-architecture
-description: "First-principles architecture design methodology for systems, protocol, embedded, and backend software (single-objective micro/macro module boundaries, 3D separation, zero-leakage contracts, pre-code formal boundary proofs, pre-expansion empirical verification, bounded concurrency, and lightweight ADRs). Use when designing a new subsystem, planning a major refactor, defining module/protocol boundaries, or evaluating competing designs."
+description: "First-principles architecture design methodology for systems, protocol, embedded, and backend software (single-objective micro/macro module boundaries, zero-leakage single-decision-source contracts, semantic/control/predicate orthogonality, pre-code formal boundary proofs, pre-expansion empirical verification, bounded concurrency, and lightweight ADRs). Use when designing a new subsystem, planning a major refactor, defining module/protocol boundaries, or evaluating competing designs."
 ---
 
 # Systems Architecture Design
@@ -11,38 +11,40 @@ Design from first principles for boundary purity, bounded resources, and provabl
 
 Apply the same boundary discipline recursively to both atomic functional units and composite architectural layers:
 - **Single core design goal**: Every module or layer owns one clearly stated responsibility and is judged by long-term structural soundness and future portability — never distorted for short-term patch convenience.
-- **Zero-leakage contracts (guaranteed-capacity invariant)**: Protocol and abstraction layers negotiate only domain/protocol-level capabilities (e.g., concurrency depth, max message/frame bounds). Never leak internal allocator splits, memory-tier credits, or concrete library/OS state machines across a layer boundary. Any contract a layer advertises MUST hold unconditionally inside that layer without hidden starvation or deadlock.
-- **Orthogonal data & control planes**: Match storage and synchronization primitives to the true semantics of each workload. Keep discrete random-access / selective-retry message planes (fixed-capacity object/slot pools, explicit ownership IDs) strictly separate from continuous FIFO byte/record stream planes (ring buffers). Equally, keep **closed-loop controllers orthogonal**: when multiple feedback loops observe a shared state variable (such as queue occupancy, latency, or error), assign each disturbance class/timescale to **one owning controller** and explicitly gate or freeze slower integrators while a faster loop or fault handler is active so controllers never wind up or oscillate against each other.
-- **Fix limiters in their owning module**: When an analysis or measurement exposes a throughput, PPS, latency, or contention bottleneck, solve it inside the module that owns the limiter — never warp an adjacent layer's protocol, memory layout, or abstraction boundary to mask another module's shortcoming.
+- **Zero-leakage & single-decision-source boundary contracts**: Negotiate only domain-level capabilities and guarantees across boundaries — never leak internal partitioning, private resource-accounting layouts, or concrete library/OS state machines. Any readiness, feasibility, permission, or budget query exported across a boundary MUST derive from (or be strictly bounded by) the exact same effective decision rule that enforces admission or execution, and every advertised guarantee MUST hold unconditionally inside the implementing layer without hidden starvation or deadlock.
+- **Semantic & ownership orthogonality**: Keep workloads with incompatible ordering, mutability, lifecycle, or latency semantics on separate abstractions suited to their real semantics. When multiple policies, state machines, or feedback mechanisms react to shared state, assign each failure or input class a single clear owner with explicit precedence and idempotent trigger handling so policies never oscillate or fight.
+- **Predicate & signal orthogonality**: Strictly separate reversible advisory/warning signals (hints, scheduling nudges, telemetry thresholds) from irreversible or contract-altering action guards (rejection, cancellation, fallback, destructive overwrite); each consequence class owns its own exact decision predicate.
+- **Fix limiters in their owning module**: When analysis or measurement exposes a throughput, latency, or contention bottleneck, solve it inside the module that owns the limiter — never warp an adjacent layer's protocol, representation, or abstraction boundary to mask another module's shortcoming.
 
 ## 2. Pre-Code Verification Gate (Abstract → Prove → Measure → Implement)
 
-Before drafting implementation code for any non-trivial subsystem, protocol evolution, memory redesign, or cross-layer refactor:
+Before drafting implementation code for any non-trivial subsystem, protocol evolution, resource redesign, or cross-layer refactor:
 1. **Abstract design & constraints first**: Write down workload budgets (throughput, latency/jitter, memory/CPU/storage, concurrency model), canonical data shapes, ownership lifecycles (owner, borrower, release trigger), trust/failure boundaries, and explicit invariants.
 2. **Formal pre-validation of boundaries & flaws**: Before coding, formally check high-risk design boundaries and invariants to expose deadlocks, capacity mismatches, wrap-around errors, or dependency leaks upfront:
    - Structural layer DAG & sibling-isolation rules (`L0..LN`, `A ⊥ B`)
    - SMT / bit-vector proofs (`Z3`) for bounds, alignment, wrap-around, and capacity guarantees
    - State-machine / concurrency model checking (`TLA+` or bounded model checkers) for handoff safety, liveness, and deadlock freedom
-3. **Empirical evidence before design expansion**: Whenever competing design forks hinge on quantitative assumptions (packet/chunk sizing, syscall/IPC overhead, contention, hardware/OS behavior), run a minimal controlled experiment or alternating A/B benchmark (`benchmark-checklist`) *before* expanding the full design. Name the actual limiter from measured data, then commit to the branch supported by both first principles and evidence.
+3. **Empirical evidence before design expansion**: Whenever competing design forks hinge on quantitative assumptions (batch/message sizing, syscall/IPC overhead, contention, runtime/OS behavior), run a minimal controlled experiment or alternating A/B benchmark (`benchmark-checklist`) *before* expanding the full design. Name the actual limiter from measured data, explicitly disclose whether empirical checks exercised boundary regimes (saturation, contention, failure edges) rather than only interior happy paths, and commit to the branch supported by both first principles and evidence.
 
 ## 3. Hard Layer Isolation & Interface Hygiene
 
-- **Separate mechanism from policy / domain semantics**: Transport, framing, retransmission, scheduling, and buffer/slot management must not embed upper-layer application or domain-specific protocol semantics.
+- **Separate mechanism from policy / domain semantics**: Transport, framing, retry, scheduling, and resource/buffer management must not embed upper-layer application or domain-specific semantics.
 - **Independent sibling adapters**: Peer protocol or frontend adapters depend only on narrow, well-defined core contracts — never cross-depend on sibling adapters.
 - **Protocol- & workflow-native abstractions**: Model platform/hardware abstraction layers (PAL/HAL) around standard protocols or business workflows — never around a single vendor SDK, runtime, or driver's internal callbacks or sentinel values.
 - **Small, honest interfaces**: Prefer narrow traits/headers with explicit ownership and error types over wide "god" contexts or hidden global singletons.
+- **Boundary-edge observability**: Modules enforcing hard limits, admission rules, or fallback/recovery states expose low-overhead, side-effect-free observability of boundary events (utilization extremes, rejections by policy cause, fallback/recovery trigger counts) without perturbing critical execution paths.
 
 ## 4. Concurrency, Execution Topology, and Backpressure
 
-- **Eliminate sharing before adding locks — without collapsing into a blocking single thread**: Prefer single-owner state, thread pinning, and ownership handoff (slot IDs, ring buffers, bounded channels) over fine-grained shared mutable locks. Do **not** multiplex heterogeneous latency classes onto one single-threaded polling loop: isolate blocking, slow, or bursty I/O onto dedicated single-owner worker threads separated from latency-critical paths, and connect stages with **event-driven wakeup signals** (condvars, OS events, epoll/IOCP) rather than chained fixed-interval polling sleeps.
-- **Latency-critical path isolation**: Latency-critical threads must perform zero blocking I/O, zero synchronous external RPCs, and zero unbounded waits; declare every thread's role, wakeup source, and bounded queue handoff explicitly.
-- **Bound every queue**: Unbounded queues hide overload until OOM or multi-second latency spikes. Every queue/pool must declare its capacity and overflow policy (block, backpressure, drop oldest, or reject with error).
-- **Explicit finite state machines & single-charge accounting**: Model lifecycles as explicit states with legal transitions, absolute deadlines, idempotent cleanup/retry semantics, and single-charge event accounting (invalidate a causal trigger/token upon consumption so cascading transitions from the same episode never double-charge counters or penalties).
+- **Single-owner state & explicit handoffs**: Prefer single-owner state and explicit ownership handoffs (bounded channels, immutable snapshots, explicit handle transfer) over fine-grained shared mutable locks.
+- **Isolate blocking work from latency-critical paths**: Keep blocking, slow, or bursty I/O off latency-critical execution paths; connect stages with event-driven wakeup primitives (condition variables, OS events, readiness multiplexers) rather than busy waiting or sleep-based polling, and declare every execution context's role, wakeup source, and bounded handoff explicitly.
+- **Bound every queue and buffer**: Unbounded queues hide overload until OOM or unbounded tail latency. Every queue or buffer must declare a finite capacity and an explicit overflow policy (block, backpressure, drop oldest, or reject with error).
+- **Explicit finite state machines**: Model lifecycles as explicit states with legal transitions, explicit deadlines, idempotent trigger consumption (so re-evaluating or cascading from the same event cannot duplicate side effects), and clean retry/teardown semantics.
 
 ## 5. Wire Formats and Clean Evolution
 
-- Keep wire formats explicit (endianness, alignment, versioning, length bounds, checksum/framing boundaries).
-- Avoid carrying indefinite compatibility layers for internal interfaces: when an architecture evolves cleanly, update all callers in one coordinated wave and delete the obsolete path.
+- **Explicit wire and storage contracts**: Pin endianness, alignment, versioning, length bounds, and framing/integrity boundaries explicitly.
+- **Stale contract & verification retirement**: Avoid carrying indefinite compatibility layers for internal interfaces. When a core invariant, boundary contract, or representation changes, update all callers and delete obsolete parameters, shims, and superseded assertions or formal proofs in the same coordinated wave so retired contracts cannot keep reporting green checks.
 
 ## 6. Lightweight ADR for Non-Trivial Forks
 

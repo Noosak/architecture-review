@@ -2,7 +2,7 @@
 
 A portable AI coding agent plugin (Agent Skills / Antigravity compatible) bundling:
 
-- `systems-architecture`: Data shapes, invariants, layer isolation, bounded queues, and ADR + Boundary Contract.
+- `systems-architecture`: First-principles modularity, zero-leakage boundary contracts, orthogonality, layer isolation, bounded queues, and ADR + Boundary Contract.
 - `production-readiness`: Release build, timeout/bounds, fault recovery, and observability checklist.
 - `interrogate`: Independent multi-reviewer adversarial code review with 4-bucket lead judgment and optional systems domain lens.
 - `blast-radius`: Cross-module impact analysis with a 5-level proof ladder.
