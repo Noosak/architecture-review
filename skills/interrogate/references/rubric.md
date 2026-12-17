@@ -13,6 +13,9 @@ Does the code actually do what the intent says it should?
 - Do both the happy path and the sad path work?
 - Idempotency: what happens if this operation runs twice, or if a previous run crashed halfway? If the answer is "it depends on what state was left behind," a reconciliation step is missing.
 - Concurrency: if multiple actors can touch the same mutable state (files, branches, shared data), is access serialized structurally (locks, sequential phases, exclusive ownership), or by conventions that won't hold?
+- Commit ordering & margin accounting: are state releases, admission credits, or status transitions published only *after* underlying side-effect completion, and do strict resource bounds include runtime overhead (re-verified after external allocations)?
+- Call-context & serialization safety: can a non-blocking, atomic, lock-held, or thread-affine caller reach a blocking, re-entrant, or foreign-context operation, or can a blocking wait stall its unblocker on the same serial executor?
+- Unwired & self-clobbering guards: does a defensive guard have zero production callers, or does setup/reset logic clear it before its consumer reads it?
 
 When you find a potential bug, trace the execution path. Don't just flag "this could be nil". Show the call chain that makes it nil.
 
@@ -39,6 +42,7 @@ Does the code fit well into the system it's part of?
 - Data model fit: do the data structures match the actual access patterns?
 - Bolted-on vs. integrated: if the new requirement had been known from the start, would the code look like this, or does the change feel patched onto the existing design?
 - Legacy dual-paths: does the change introduce a new API while keeping the old one alive? If there are no external consumers, migrate callers and delete the old path in the same wave. Don't leave compatibility layers that will become permanent.
+- Wrapper forwarding & exhaustive dispatch: do delegating wrappers explicitly forward critical/defaulted interface methods instead of silently dropping through, and do variant/capability dispatches avoid wildcards that hide missing cases?
 
 Don't penalize simple code for lacking abstraction. Premature abstraction is worse than duplication.
 
@@ -50,6 +54,7 @@ Can you tell that this code works from reading it?
 - Are there assertions/invariants that would catch regressions?
 - If this is a bug fix: is there a test for the bug?
 - If this touches an integration boundary: is the full path tested?
+- Symmetric-mock illusions & stale assertions: do cross-layer tests use shared wire/schema fixtures or non-mocked paths rather than symmetric per-side mocks that hide divergence, and are anchored source constants and assertions synced?
 - Check the real thing, not a proxy. If the code checks liveness via file mtime or cached state instead of reading the actual value, that's a verification gap.
 - For delegated or async work: does the code verify actual output artifacts, or does it trust self-reports and summaries?
 

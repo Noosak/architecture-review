@@ -14,6 +14,7 @@ Apply the same boundary discipline recursively to both atomic functional units a
 - **Zero-leakage & single-decision-source boundary contracts**: Negotiate only domain-level capabilities and guarantees across boundaries — never leak internal partitioning, private resource-accounting layouts, or concrete library/OS state machines. Any readiness, feasibility, permission, or budget query exported across a boundary MUST derive from (or be strictly bounded by) the exact same effective decision rule that enforces admission or execution, and every advertised guarantee MUST hold unconditionally inside the implementing layer without hidden starvation or deadlock.
 - **Semantic & ownership orthogonality**: Keep workloads with incompatible ordering, mutability, lifecycle, or latency semantics on separate abstractions suited to their real semantics. When multiple policies, state machines, or feedback mechanisms react to shared state, assign each failure or input class a single clear owner with explicit precedence and idempotent trigger handling so policies never oscillate or fight.
 - **Predicate & signal orthogonality**: Strictly separate reversible advisory/warning signals (hints, scheduling nudges, telemetry thresholds) from irreversible or contract-altering action guards (rejection, cancellation, fallback, destructive overwrite); each consequence class owns its own exact decision predicate.
+- **Commit ordering & margin integrity**: Publish state release, admission credit, or status transitions only *after* underlying side-effect completion, and account for runtime overhead when checking strict resource limits (re-verifying invariants after external allocations).
 - **Fix limiters in their owning module**: When analysis or measurement exposes a throughput, latency, or contention bottleneck, solve it inside the module that owns the limiter — never warp an adjacent layer's protocol, representation, or abstraction boundary to mask another module's shortcoming.
 
 ## 2. Pre-Code Verification Gate (Abstract → Prove → Measure → Implement)
@@ -32,12 +33,14 @@ Before drafting implementation code for any non-trivial subsystem, protocol evol
 - **Independent sibling adapters**: Peer protocol or frontend adapters depend only on narrow, well-defined core contracts — never cross-depend on sibling adapters.
 - **Protocol- & workflow-native abstractions**: Model platform/hardware abstraction layers (PAL/HAL) around standard protocols or business workflows — never around a single vendor SDK, runtime, or driver's internal callbacks or sentinel values.
 - **Small, honest interfaces**: Prefer narrow traits/headers with explicit ownership and error types over wide "god" contexts or hidden global singletons.
+- **Delegation forwarding & exhaustive dispatch**: Forbid silent-degrading defaults on critical forwarding, safety, or wakeup interfaces (require explicit wrapper forwarding), and prefer exhaustive no-wildcard dispatch across variants/capabilities so additions cannot silently bypass an enforcement step.
 - **Boundary-edge observability**: Modules enforcing hard limits, admission rules, or fallback/recovery states expose low-overhead, side-effect-free observability of boundary events (utilization extremes, rejections by policy cause, fallback/recovery trigger counts) without perturbing critical execution paths.
 
 ## 4. Concurrency, Execution Topology, and Backpressure
 
 - **Single-owner state & explicit handoffs**: Prefer single-owner state and explicit ownership handoffs (bounded channels, immutable snapshots, explicit handle transfer) over fine-grained shared mutable locks.
 - **Isolate blocking work from latency-critical paths**: Keep blocking, slow, or bursty I/O off latency-critical execution paths; connect stages with event-driven wakeup primitives (condition variables, OS events, readiness multiplexers) rather than busy waiting or sleep-based polling, and declare every execution context's role, wakeup source, and bounded handoff explicitly.
+- **Execution-context compatibility**: Enforce transitive compatibility across call chains (callers in non-blocking, atomic, lock-held, or thread-affine contexts must never invoke blocking, re-entrant, or foreign-context operations), and never model or assume true parallelism for independent workflows serialized on one thread, event loop, or lock.
 - **Bound every queue and buffer**: Unbounded queues hide overload until OOM or unbounded tail latency. Every queue or buffer must declare a finite capacity and an explicit overflow policy (block, backpressure, drop oldest, or reject with error).
 - **Explicit finite state machines**: Model lifecycles as explicit states with legal transitions, explicit deadlines, idempotent trigger consumption (so re-evaluating or cascading from the same event cannot duplicate side effects), and clean retry/teardown semantics.
 
@@ -58,3 +61,11 @@ When an architectural choice has real tradeoffs, capture a concise Architecture 
    - **Core invariants**: The 1–3 arithmetic, capacity, or concurrency invariants to prove upfront (Z3 / TLA+ / tests).
 5. **Tradeoffs & risks** (what gets harder, and how we mitigate or detect it)
 6. **Verification plan** (the concrete formal checks, tests, stress cases, and benchmarks that prove the design holds)
+
+## 7. Per-Item Completion Defect-Hunt Gate (After Every Non-Trivial Unit)
+
+1. **Reachability & Context**: `>= 1` verified production caller, transitive call-context compatibility, and no self-clobbering setup guards reset before consumption.
+2. **Completeness**: All wrapper forwards and variant dispatch matrices covered, with legacy bypasses retired.
+3. **Lifecycle & Serialization**: Blocking waits cannot stall their unblocker on the same serial executor; error, timeout, and detach paths cleanly reclaim resources without prematurely dropping active retry state.
+4. **Non-Mocked Parity**: Cross-layer and protocol boundaries verified with shared wire/schema fixtures or non-mocked integration paths rather than symmetric per-side mocks.
+5. **Anchor & Assertion Sync**: Anchored source constants, mutation tests, and stale test assertions synced with the updated contract.
