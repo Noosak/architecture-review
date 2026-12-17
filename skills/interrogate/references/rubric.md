@@ -43,6 +43,8 @@ Does the code fit well into the system it's part of?
 - Bolted-on vs. integrated: if the new requirement had been known from the start, would the code look like this, or does the change feel patched onto the existing design?
 - Legacy dual-paths: does the change introduce a new API while keeping the old one alive? If there are no external consumers, migrate callers and delete the old path in the same wave. Don't leave compatibility layers that will become permanent.
 - Wrapper forwarding & exhaustive dispatch: do delegating wrappers explicitly forward critical/defaulted interface methods instead of silently dropping through, and do variant/capability dispatches avoid wildcards that hide missing cases?
+- DAG metric-gaming & vertex collapsing: did the change satisfy layer/edge rules by dumping unrelated domains into a catch-all umbrella interface/file, pushing domain protocol or data-plane logic up into a declarative composition root, or laundering skip-layer calls through intermediate pass-through re-exports or global mutable hooks?
+- Parallel-silo duplication, transitive leaks & dialect assumptions: do multiple interfaces/modules independently wrap the same underlying resource or recompute the same bound formula with divergent guards/fallbacks? Do public interfaces transitively leak global config macros or conditional layout-altering fields, rely on unreset module globals, or bake in one runtime dialect's coincidental unit sizes/alignments or unsafe async thread cancellation?
 
 Don't penalize simple code for lacking abstraction. Premature abstraction is worse than duplication.
 
