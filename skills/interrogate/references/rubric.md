@@ -43,7 +43,7 @@ Does the code fit well into the system it's part of?
 - Bolted-on vs. integrated: if the new requirement had been known from the start, would the code look like this, or does the change feel patched onto the existing design?
 - Legacy dual-paths: does the change introduce a new API while keeping the old one alive? If there are no external consumers, migrate callers and delete the old path in the same wave. Don't leave compatibility layers that will become permanent.
 - Wrapper forwarding & exhaustive dispatch: do delegating wrappers explicitly forward critical/defaulted interface methods instead of silently dropping through, and do variant/capability dispatches avoid wildcards that hide missing cases?
-- DAG metric-gaming & vertex collapsing: did the change satisfy layer/edge rules by dumping unrelated domains into a catch-all umbrella interface/file, pushing domain protocol or data-plane logic up into a declarative composition root, or laundering skip-layer calls through intermediate pass-through re-exports or global mutable hooks?
+- DAG metric-gaming & vertex collapsing: did the change satisfy layer/edge rules by dumping unrelated domains into a catch-all umbrella interface/file, concatenating multiple OS/driver backends or orthogonal sync/async capabilities into a single horizontal conditional-compilation monolith instead of `1 backend ↔ 1 dedicated unit`, pushing domain protocol or data-plane logic up into a declarative composition root, or laundering skip-layer calls through intermediate pass-through re-exports or global mutable hooks?
 - Parallel-silo duplication, transitive leaks & dialect assumptions: do multiple interfaces/modules independently wrap the same underlying resource or recompute the same bound formula with divergent guards/fallbacks? Do public interfaces transitively leak global config macros or conditional layout-altering fields, rely on unreset module globals, or bake in one runtime dialect's coincidental unit sizes/alignments or unsafe async thread cancellation?
 
 Don't penalize simple code for lacking abstraction. Premature abstraction is worse than duplication.
@@ -56,6 +56,7 @@ Can you tell that this code works from reading it?
 - Are there assertions/invariants that would catch regressions?
 - If this is a bug fix: is there a test for the bug?
 - If this touches an integration boundary: is the full path tested?
+- Conditional-branch & feature-matrix reachability: were non-default feature combinations (minimal/opt-out builds across all targets) and non-host target conditional branches actually compiled/type-checked, or left uncompiled without explicit `[Unverified Target Branch]` disclosure?
 - Symmetric-mock illusions & stale assertions: do cross-layer tests use shared wire/schema fixtures or non-mocked paths rather than symmetric per-side mocks that hide divergence, and are anchored source constants and assertions synced?
 - Check the real thing, not a proxy. If the code checks liveness via file mtime or cached state instead of reading the actual value, that's a verification gap.
 - For delegated or async work: does the code verify actual output artifacts, or does it trust self-reports and summaries?
