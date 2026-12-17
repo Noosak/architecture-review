@@ -16,6 +16,9 @@ Does the code actually do what the intent says it should?
 - Commit ordering & margin accounting: are state releases, admission credits, or status transitions published only *after* underlying side-effect completion, and do strict resource bounds include runtime overhead (re-verified after external allocations)?
 - Call-context & serialization safety: can a non-blocking, atomic, lock-held, or thread-affine caller reach a blocking, re-entrant, or foreign-context operation, or can a blocking wait stall its unblocker on the same serial executor?
 - Unwired & self-clobbering guards: does a defensive guard have zero production callers, or does setup/reset logic clear it before its consumer reads it?
+- Numerical, quantized & accelerator parity: do floating-point, fixed-point, quantized, SIMD, or accelerator kernels match a high-precision CPU reference within explicit bounds, and isolate `NaN`/`Inf`/subnormal poison?
+- Crash consistency & torn writes: can a mid-write kill or power loss leave persisted files or flash/NVM blocks half-written and accepted on reload?
+- Retry amplification & feedback oscillation: do stacked retries across layers multiply into `N x M` retry storms, or do adaptive thresholds lack hysteresis and flap around jitter?
 
 When you find a potential bug, trace the execution path. Don't just flag "this could be nil". Show the call chain that makes it nil.
 
@@ -41,7 +44,7 @@ Does the code fit well into the system it's part of?
 - Coupling: does this change introduce dependencies that will make future changes harder?
 - Data model fit: do the data structures match the actual access patterns?
 - Bolted-on vs. integrated: if the new requirement had been known from the start, would the code look like this, or does the change feel patched onto the existing design?
-- Legacy dual-paths: does the change introduce a new API while keeping the old one alive? If there are no external consumers, migrate callers and delete the old path in the same wave. Don't leave compatibility layers that will become permanent.
+- Legacy dual-paths: does the change introduce a new API while keeping the old one alive? If there are no external consumers, migrate callers and delete the old path in the same wave. Don't leave compatibility layers that will become permanent. (Exception: persisted storage and rolling-upgrade external wire formats, which require explicit `magic/version/length/integrity` headers and tested version rejection or migration rather than unversioned layout mutation.)
 - Wrapper forwarding & exhaustive dispatch: do delegating wrappers explicitly forward critical/defaulted interface methods instead of silently dropping through, and do variant/capability dispatches avoid wildcards that hide missing cases?
 - DAG metric-gaming & vertex collapsing: did the change satisfy layer/edge rules by dumping unrelated domains into a catch-all umbrella interface/file, concatenating multiple OS/driver backends or orthogonal sync/async capabilities into a single horizontal conditional-compilation monolith instead of `1 backend ↔ 1 dedicated unit`, pushing domain protocol or data-plane logic up into a declarative composition root, or laundering skip-layer calls through intermediate pass-through re-exports or global mutable hooks?
 - Parallel-silo duplication, transitive leaks & dialect assumptions: do multiple interfaces/modules independently wrap the same underlying resource or recompute the same bound formula with divergent guards/fallbacks? Do public interfaces transitively leak global config macros or conditional layout-altering fields, rely on unreset module globals, or bake in one runtime dialect's coincidental unit sizes/alignments or unsafe async thread cancellation?
@@ -83,3 +86,4 @@ For each security finding, trace the input path through the code and show it.
 - Authentication/authorization gaps in new endpoints
 - Secrets in code, logs, or error messages
 - TOCTOU (time-of-check-time-of-use) in security-critical paths
+- Algorithmic-complexity and asymmetric resource exhaustion on size-valid inputs: unkeyed hash-collision floods, superlinear parser backtracking, decompression amplification, or slowloris partial-frame slot pinning

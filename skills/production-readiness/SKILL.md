@@ -13,11 +13,12 @@ Use this to turn working prototype code into reliable production software before
 
 ## 2. Timeouts, limits, and resource hygiene
 - **Every I/O and IPC operation has a timeout or cancellation path** — no infinite blocking on dead peers, stalled device links, or unresponsive sockets.
-- **Hard upper bounds** on message sizes, queue depths, retry counts, concurrency, and memory pools.
+- **Hard upper bounds** on message sizes, queue depths, retry counts, concurrency, and memory pools, plus **bounded cascading retry amplification** (a single retry owner per causal chain or a shared strictly decreasing `RetryBudget`) and **worst-case per-input-byte work & slot-hold bounds** at untrusted ingress (keyed hashing, linear-time parsing ceilings without unbounded backtracking, and partial-frame slowloris eviction).
 - **Leak-free under churn**: Repeated connect/disconnect, malformed frames, and error paths release all buffers, file descriptors, locks, and slots cleanly.
 
 ## 3. Fault handling, restart, and graceful shutdown
 - Validate all external inputs at system boundaries and return explicit, actionable errors (never panic/crash a daemon or firmware on bad peer input).
+- Verify **crash consistency** for persisted files and flash/NVM state: commit updates atomically (`write temp -> fsync -> atomic rename` or dual-slot A/B commits with `magic/version/length/integrity` headers) and validate framing/checksums on reload so torn writes fail closed rather than loading half-written state.
 - Design startup, shutdown, and reconnect paths to be **idempotent**: clean drain of in-flight work, deterministic resource teardown, and safe auto-recovery after process restart, link drop, or host reboot (verify service startup/dependency ordering and watchdog recovery).
 
 ## 4. Security & operational boundaries
