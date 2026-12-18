@@ -1,0 +1,194 @@
+#!/usr/bin/env python3
+"""Self-tests for architecture-review rules, checklist coverage, diff triage, and logging scripts."""
+
+from __future__ import annotations
+
+import concurrent.futures
+import importlib.util
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+LOG_PY = REPO_ROOT / "skills" / "show-me-your-work" / "scripts" / "log.py"
+LOG_SH = REPO_ROOT / "skills" / "show-me-your-work" / "scripts" / "log.sh"
+TRIAGE_PY = REPO_ROOT / "scripts" / "diff_gate_triage.py"
+AGENTS_MD = REPO_ROOT / "rules" / "AGENTS.md"
+CHECKLIST_MD = REPO_ROOT / "skills" / "systems-architecture" / "references" / "completion-gate-checklist.md"
+
+
+def _load_log_module():
+    spec = importlib.util.spec_from_file_location("show_me_your_work_log", LOG_PY)
+    assert spec and spec.loader
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+class ArchitectureReviewSelfTest(unittest.TestCase):
+    def test_rules_and_checklist_structure(self) -> None:
+        agents_text = AGENTS_MD.read_text(encoding="utf-8")
+        agents_bytes = len(agents_text.encode("utf-8"))
+        self.assertLess(agents_bytes, 5800, f"always_on AGENTS.md too bloated: {agents_bytes} bytes")
+        max_line = max((len(line) for line in agents_text.splitlines()), default=0)
+        self.assertLess(max_line, 400, f"AGENTS.md line too long (attention dilution): {max_line} chars")
+        for expected in (
+            "completion-gate-checklist.md",
+            "Plan-Handoff Gate Survivability",
+            "Ban Lazy Plan Pointers",
+            "diff_gate_triage.py",
+            "Mandatory Gate Receipt",
+            "`IF`",
+            "`MUST`",
+        ):
+            self.assertIn(expected, agents_text)
+
+        checklist_text = CHECKLIST_MD.read_text(encoding="utf-8")
+        for idx in range(1, 17):
+            cg_id = f"CG-{idx:02d}"
+            self.assertIn(cg_id, checklist_text, f"missing canonical gate item {cg_id}")
+        self.assertIn("Mandatory Gate Receipt Template", checklist_text)
+
+    def test_log_sh_has_strict_lf_line_endings(self) -> None:
+        raw = LOG_SH.read_bytes()
+        self.assertNotIn(b"\r\n", raw, "log.sh must use strict LF line endings")
+        text = raw.decode("utf-8")
+        self.assertIn("|'*", text)
+
+    def test_clean_cell_neutralizes_formula_and_leading_whitespace(self) -> None:
+        mod = _load_log_module()
+        self.assertEqual(mod.clean_cell("normal\tcell\r\nline"), "normal cell  line")
+        for payload in (
+            "=cmd|'/C calc'!A0",
+            " =SUM(A1:A2)",
+            "\t=cmd",
+            "  +1+2",
+            "\r\n-10",
+            " @SUM(1,2)",
+            " |whoami",
+        ):
+            cleaned = mod.clean_cell(payload)
+            self.assertTrue(
+                cleaned.startswith("'"),
+                f"expected formula prefix quote for {payload!r}, got {cleaned!r}",
+            )
+            self.assertNotIn("\t", cleaned)
+            self.assertNotIn("\n", cleaned)
+            self.assertNotIn("\r", cleaned)
+
+    def test_log_py_concurrent_append_atomic_and_single_header(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tsv_path = Path(tmp) / "concurrent.tsv"
+            worker_count = 16
+
+            def _run_one(idx: int) -> subprocess.CompletedProcess[str]:
+                return subprocess.run(
+                    [
+                        sys.executable,
+                        str(LOG_PY),
+                        str(tsv_path),
+                        f"phase-{idx}",
+                        f" =decision-{idx}",
+                        f"why\t{idx}",
+                        f"evidence_{idx}:10",
+                        "PASS",
+                    ],
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                    check=False,
+                )
+
+            with concurrent.futures.ThreadPoolExecutor(max_workers=worker_count) as pool:
+                procs = list(pool.map(_run_one, range(worker_count)))
+
+            for p in procs:
+                self.assertEqual(p.returncode, 0, p.stderr)
+
+            raw = tsv_path.read_bytes()
+            self.assertNotIn(b"\r\n", raw)
+            lines = raw.decode("utf-8").splitlines()
+            self.assertEqual(len(lines), worker_count + 1)
+            self.assertEqual(lines[0], "ts\tphase\tdecision\twhy\tevidence\tresult")
+            seen_phases: set[str] = set()
+            for row in lines[1:]:
+                cols = row.split("\t")
+                self.assertEqual(len(cols), 6, f"corrupted TSV row: {row!r}")
+                self.assertRegex(cols[0], r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
+                self.assertTrue(cols[2].startswith("' =decision-"))
+                seen_phases.add(cols[1])
+            self.assertEqual(seen_phases, {f"phase-{i}" for i in range(worker_count)})
+
+    def test_diff_gate_triage_detects_high_risk_diff_signals(self) -> None:
+        self.assertNotIn(b"\r\n", TRIAGE_PY.read_bytes(), "diff_gate_triage.py must use LF endings")
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            for cmd in (
+                ["git", "-C", str(repo), "init"],
+                ["git", "-C", str(repo), "config", "user.name", "Test User"],
+                ["git", "-C", str(repo), "config", "user.email", "test@example.invalid"],
+            ):
+                subprocess.run(cmd, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+
+            (repo / "Cargo.toml").write_text("[package]\nname = \"demo\"\nversion = \"0.1.0\"\n", encoding="utf-8")
+            (repo / "tools").mkdir()
+            (repo / "tools" / "build.sh").write_text("#!/bin/sh\necho baseline\n", encoding="utf-8")
+            (repo / "src").mkdir()
+            (repo / "src" / "old.rs").write_text("pub fn decode_frame_header() {}\n", encoding="utf-8")
+            (repo / "ARCHITECTURE.md").write_text("# Demo\n", encoding="utf-8")
+
+            subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            subprocess.run(["git", "-C", str(repo), "commit", "-m", "baseline"], check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+
+            # Apply multi-category risky modifications + new untracked file.
+            (repo / "Cargo.toml").write_text("[package]\nname = \"demo\"\nversion = \"0.2.0\"\n", encoding="utf-8")
+            (repo / "tools" / "build.sh").write_text("#!/bin/sh\necho updated\n", encoding="utf-8")
+            cfg_line = "#[" + 'cfg(feature = "diag-mode")]'
+            err_line = "    assert!(res." + "is_err());"
+            unwrap_line = "    let _ = val." + "unwrap();"
+            (repo / "src" / "common_helpers.rs").write_text(
+                "\n".join(
+                    [
+                        cfg_line,
+                        "pub fn decode_frame_header() {}",
+                        "pub fn bad_panic(val: Option<u8>) {",
+                        unwrap_line,
+                        "}",
+                        err_line,
+                    ]
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+
+            proc_json = subprocess.run(
+                [sys.executable, "-B", str(TRIAGE_PY), "--repo", str(repo), "--json"],
+                check=True,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+            )
+            data = json.loads(proc_json.stdout)
+            gates = data["triggered_gates"]
+            for expected_gate in ("CG-01", "CG-02", "CG-03", "CG-08", "CG-13", "CG-14", "CG-15", "CG-16"):
+                self.assertIn(expected_gate, gates, f"missing {expected_gate} in {gates}")
+
+            cg02_ev = " ".join(item["evidence"] for item in gates["CG-02"])
+            self.assertIn("src/common_helpers.rs", cg02_ev)
+            self.assertIn("src/old.rs", cg02_ev)
+
+            proc_human = subprocess.run(
+                [sys.executable, "-B", str(TRIAGE_PY), "--repo", str(repo)],
+                check=True,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+            )
+            self.assertIn("Mandatory Gate Receipt", proc_human.stdout)
+
+
+if __name__ == "__main__":
+    unittest.main()

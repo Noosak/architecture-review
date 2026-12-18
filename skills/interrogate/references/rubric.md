@@ -1,92 +1,62 @@
 # Review Rubric
 
-Review through whichever lenses are relevant. Not every lens applies to every change.
+Review through whichever lenses apply. Align structural, lifecycle, and build-matrix checks with [completion-gate-checklist.md](../../systems-architecture/references/completion-gate-checklist.md) (`CG-01`..`CG-16`).
 
 ## Correctness
 
 Does the code actually do what the intent says it should?
 
-- Edge cases: empty inputs, nil/undefined, boundary values, concurrent access
-- Error handling: are errors caught, propagated, or silently swallowed?
-- Off-by-one, type coercion, integer overflow, string encoding
-- State management: race conditions, stale closures, dangling references
-- Do both the happy path and the sad path work?
-- Idempotency: what happens if this operation runs twice, or if a previous run crashed halfway? If the answer is "it depends on what state was left behind," a reconciliation step is missing.
-- Concurrency: if multiple actors can touch the same mutable state (files, branches, shared data), is access serialized structurally (locks, sequential phases, exclusive ownership), or by conventions that won't hold?
-- Commit ordering & margin accounting: are state releases, admission credits, or status transitions published only *after* underlying side-effect completion, and do strict resource bounds include runtime overhead (re-verified after external allocations)?
-- Call-context & serialization safety: can a non-blocking, atomic, lock-held, or thread-affine caller reach a blocking, re-entrant, or foreign-context operation, or can a blocking wait stall its unblocker on the same serial executor?
-- Unwired & self-clobbering guards: does a defensive guard have zero production callers, or does setup/reset logic clear it before its consumer reads it?
-- Numerical, quantized & accelerator parity: do floating-point, fixed-point, quantized, SIMD, or accelerator kernels match a high-precision CPU reference within explicit bounds, and isolate `NaN`/`Inf`/subnormal poison?
-- Crash consistency & torn writes: can a mid-write kill or power loss leave persisted files or flash/NVM blocks half-written and accepted on reload?
-- Retry amplification & feedback oscillation: do stacked retries across layers multiply into `N x M` retry storms, or do adaptive thresholds lack hysteresis and flap around jitter?
-- Cross-layer budget ordering & blocking offload: does any synchronous blocking step, stretched timeout, or retry window violate an independent health, lease, watchdog, or stall ceiling in a coupled layer instead of offloading long-running work to bounded asynchronous execution with explicit progress status and cooperative cancellation?
+- Edge cases: empty inputs, nil/undefined, boundary values, concurrent access, integer wrap/overflow, string encoding.
+- Error handling & taxonomy preservation (`CG-08`): are structured error classes (`Transient/Busy`, `StaleEpoch`, `PermissionDenied`, `Unsupported`, `FatalFault`) preserved across layer/FFI/IPC boundaries rather than swallowed or flattened into opaque strings that corrupt retry/fail-stop logic?
+- Idempotency & crash consistency (`CG-05`): what happens on retry or mid-write crash? Persisted storage/NVM must commit atomically (`write-temp -> fsync -> atomic rename` or A/B journaled slots with `magic/version/length/integrity` headers) and reject corrupt/mismatched headers.
+- Partial-init rollback & clean reset (`CG-06`): if step `k/N` of multi-step initialization/attach fails or cancels, do earlier handles/threads/routes/leases roll back in reverse order without clobbering active siblings, and does teardown/re-init reset instance state completely?
+- Concurrency, call context & serialization (`CG-09`): is shared mutable state structurally serialized, and can a non-blocking/ISR/lock-held caller reach a blocking wait or stall its unblocker on the same serial executor?
+- Commit ordering & overhead-inclusive margins (`CG-07`): are state releases and credits published only *after* underlying side-effect commits, with overhead/post-allocation checks included?
+- Unwired & self-clobbering guards (`CG-04`): does every defended guard have `>= 1` real production caller, without setup/reset overwriting it before consumption?
+- Retry amplification, adaptive hysteresis & budget ordering (`CG-10`, `CG-11`): avoid `N x M` retry storms (single `RetryBudget` owner per causal chain), require `enter != exit` hysteresis on mode switches, keep inner waits strictly below enclosing lease/watchdog/health ceilings, and offload long blocking steps cleanly.
+- Numerical, quantized & accelerator parity (`CG-12`): verify against a high-precision CPU reference and isolate `NaN`/`Inf`/subnormal poison.
 
-When you find a potential bug, trace the execution path. Don't just flag "this could be nil". Show the call chain that makes it nil.
+Trace concrete execution paths (`file:line`), never assert "could be nil" without the call chain.
 
 ## Root Causes vs. Symptoms
 
-Is the code fixing the actual problem or papering over a symptom?
+Is the code fixing the actual problem or papering over a symptom? Inspect surrounding callers, callees, and sibling modules first.
 
-Answering this often requires looking beyond the changed files. Read the surrounding code (callers, callees, type definitions, sibling modules) and understand the architecture the change lives in. Use the tools available to you (Read, Grep, Glob) to follow the call chain, read the types, and understand why the code exists before judging whether the change addresses the right layer.
-
-- Guard clauses that mask a deeper invariant violation
-- Retry logic that hides a broken contract
-- Timeout inflation or ad-hoc staging buffers in one layer that mask synchronous blocking or capacity defects in another layer
-- Type casts that silence a modeling error
-- A workaround: why is it needed? What would a proper fix look like?
-- A fix in module A that should really be a fix in module B's contract
-- Instructions where structure would be better: if the fix is a comment saying "don't do X" or a convention someone has to remember, ask whether it could instead be a type constraint, a lint rule, or a runtime check that makes the wrong thing impossible
+- Guard clauses, type casts, or `Retry` loops masking a broken contract in a peer/lower layer.
+- Stretched timeouts or ad-hoc staging buffers hiding synchronous blocking or capacity limits in an adjacent layer.
+- Comments or conventions saying "don't do X" where a type constraint, compile-time assert, or structural check should enforce it.
 
 ## Structural Integrity
 
-Does the code fit well into the system it's part of?
+Does the code belong cleanly in the architecture?
 
-- Boundary discipline: is validation at system boundaries, or scattered through business logic? Validate data once where it enters the system, then trust it internally.
-- Abstraction level: is the code mixing high-level orchestration with low-level detail?
-- Coupling: does this change introduce dependencies that will make future changes harder?
-- Data model fit: do the data structures match the actual access patterns?
-- Bolted-on vs. integrated: if the new requirement had been known from the start, would the code look like this, or does the change feel patched onto the existing design?
-- Legacy dual-paths: does the change introduce a new API while keeping the old one alive? If there are no external consumers, migrate callers and delete the old path in the same wave. Don't leave compatibility layers that will become permanent. (Exception: persisted storage and rolling-upgrade external wire formats, which require explicit `magic/version/length/integrity` headers and tested version rejection or migration rather than unversioned layout mutation.)
-- Wrapper forwarding & exhaustive dispatch: do delegating wrappers explicitly forward critical/defaulted interface methods instead of silently dropping through, and do variant/capability dispatches avoid wildcards that hide missing cases?
-- DAG metric-gaming & vertex collapsing: did the change satisfy layer/edge rules by dumping unrelated domains into a catch-all umbrella interface/file, concatenating multiple OS/driver backends or orthogonal sync/async capabilities into a single horizontal conditional-compilation monolith instead of `1 backend ↔ 1 dedicated unit`, pushing domain protocol or data-plane logic up into a declarative composition root, or laundering skip-layer calls through intermediate pass-through re-exports or global mutable hooks?
-- Parallel-silo duplication, transitive leaks & dialect assumptions: do multiple interfaces/modules independently wrap the same underlying resource or recompute the same bound formula with divergent guards/fallbacks? Do public interfaces transitively leak global config macros or conditional layout-altering fields, rely on unreset module globals, or bake in one runtime dialect's coincidental unit sizes/alignments or unsafe async thread cancellation?
+- Boundary validation once at ingress; strict separation of orchestration from mechanism (`CG-01`).
+- 3-tier compatibility discipline (`CG-05`):
+  - Internal co-deployed interfaces: migrate callers and delete legacy dual-paths immediately.
+  - Extract-and-Retire (`CG-02`): delete superseded copies after single-track or parallel extractions, or lock unavoidable lower-leaf mirrors with compile-time equality assertions.
+  - Decoupled local IPC / rolling device-host wire contracts: explicit version/capability negotiation, defined unknown-field handling, and fail-closed mismatch errors.
+- Wrapper forwarding & exhaustive dispatch (`CG-04`): no silent defaulted method drops or wildcard matches hiding unhandled variants.
+- Anti-collapsing & transitive isolation (`CG-01`, `CG-03`): reject catch-all umbrella interfaces, horizontal multi-backend conditional monoliths (`1 backend <-> 1 dedicated unit`), domain parsers pushed into composition roots, skip-layer re-export laundering, global mutable callback hooks, and transitive config-macro or unguarded conditional ABI/layout leaks.
 
-Don't penalize simple code for lacking abstraction. Premature abstraction is worse than duplication.
+Do not penalize simple code for lacking abstraction; premature abstraction is worse than localized clarity.
 
 ## Verification
 
-Can you tell that this code works from reading it?
+Can you tell the code works from real evidence rather than assumptions?
 
-- Are there tests? Do they test behavior or implementation details?
-- Are there assertions/invariants that would catch regressions?
-- If this is a bug fix: is there a test for the bug?
-- If this touches an integration boundary: is the full path tested?
-- Conditional-branch & feature-matrix reachability: were non-default feature combinations (minimal/opt-out builds across all targets) and non-host target conditional branches actually compiled/type-checked, or left uncompiled without explicit `[Unverified Target Branch]` disclosure?
-- Scope-escalation completeness: if a task initially framed as lightweight, diagnostic, or test-only crossed into modifying production logic, shared contracts, concurrency, or bounds, did it run full boundary/budget checks and affected build profiles rather than stopping at a local happy-path test?
-- Symmetric-mock illusions & stale assertions: do cross-layer tests use shared wire/schema fixtures or non-mocked paths rather than symmetric per-side mocks that hide divergence, and are anchored source constants and assertions synced?
-- Check the real thing, not a proxy. If the code checks liveness via file mtime or cached state instead of reading the actual value, that's a verification gap.
-- For delegated or async work: does the code verify actual output artifacts, or does it trust self-reports and summaries?
+- Falsifiable oracles & conservation (`CG-16`): negative tests must assert the *exact* error variant/code (never bare `is_err()` or non-zero exit that passes on an early typo), concurrent/streaming tests must assert end-of-test resource/data conservation (`active_leases == 0`, `bytes_sent == bytes_verified`), and cross-layer contracts must use shared wire/schema fixtures instead of symmetric mocks.
+- Minimal-profile & negative separation checks (`CG-13`, `CG-14`): verify optional heavy/lower deps are absent from the resolved minimal dependency graph, minimal CLI/API help stays consistent, and split deliverables are distinct files rather than aliased/hardlinked copies.
+- Diff-to-gate & branch reachability (`CG-15`): compile and run conditionally-guarded targets, non-default features, cross-target conditional branches, and modified build/packaging/audit scripts end-to-end (disclose unrunnable targets as `[Unverified Modified Target]` / `[Unverified Target Branch]`).
+- Real evidence over proxies: verify live values/outputs, synced source constants/docs, and actual artifacts from delegated work rather than self-reports.
 
 ## Complexity Budget
 
-Is the complexity justified by what the code accomplishes?
-
-- Code that could be simpler without losing correctness or clarity
-- Abstractions that serve only one call site
-- Configuration or parameterization for cases that don't exist yet
-- Dead code, unused imports, vestigial parameters
-- Over-engineering: "just in case" code paths with no current callers
-- Obsolete compatibility paths kept alive for transitional stability that's no longer needed. If the migration is done, delete the scaffolding
-- Does the user experience justify the complexity? Every feature, control, and option should earn its place. Half-finished features are worse than missing ones.
-
-Simpler is better unless simpler is wrong.
+- Remove dead code, vestigial flags, single-caller speculative abstractions, and finished migration scaffolding; every option and feature must earn its weight.
 
 ## Security
 
-For each security finding, trace the input path through the code and show it.
+Trace every tainted input to its sink:
 
-- User input flowing to dangerous sinks (SQL, shell, eval, innerHTML) without sanitization
-- Authentication/authorization gaps in new endpoints
-- Secrets in code, logs, or error messages
-- TOCTOU (time-of-check-time-of-use) in security-critical paths
-- Algorithmic-complexity and asymmetric resource exhaustion on size-valid inputs: unkeyed hash-collision floods, superlinear parser backtracking, decompression amplification, or slowloris partial-frame slot pinning
+- Injection sinks (SQL, shell, eval, CSV/TSV formula prefixes including leading whitespace, HTML/SVG).
+- Auth/authz bypasses, leaked credentials/secrets/local user paths, TOCTOU races.
+- Algorithmic-complexity / asymmetric DoS on size-valid inputs (`CG-12`: unkeyed hash collisions, superlinear backtracking, decompression bombs, slowloris partial-frame slot pinning).

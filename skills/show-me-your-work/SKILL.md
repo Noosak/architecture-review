@@ -24,7 +24,7 @@ Start from `references/decision-log-template.tsv`. Columns:
 
 Write entries plainly, the way you would brief a teammate.
 
-You can append via `python scripts/log.py <logfile> <phase> <decision> <why> <evidence> <result>` (Python 3, OS-agnostic) or `scripts/log.sh` (POSIX shell), both of which strip tabs/newlines and prefix leading `=`, `+`, `-`, `@` with `'` to prevent spreadsheet formula injection.
+You can append via `python scripts/log.py <logfile> <phase> <decision> <why> <evidence> <result>` (Python 3, OS-agnostic with cross-process locking) or `scripts/log.sh` (POSIX shell), both of which flatten tabs/newlines and prefix leading (or whitespace-indented) `=`, `+`, `-`, `@`, `|` with `'` to prevent spreadsheet formula injection.
 
 Log real decision points and checkpoints — not every trivial command: a design fork chosen, a verifiable unit completed, a pivot or revert with its trigger, a blocker surfaced, or a gate fixed.
 
