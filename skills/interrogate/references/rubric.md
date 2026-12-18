@@ -19,6 +19,7 @@ Does the code actually do what the intent says it should?
 - Numerical, quantized & accelerator parity: do floating-point, fixed-point, quantized, SIMD, or accelerator kernels match a high-precision CPU reference within explicit bounds, and isolate `NaN`/`Inf`/subnormal poison?
 - Crash consistency & torn writes: can a mid-write kill or power loss leave persisted files or flash/NVM blocks half-written and accepted on reload?
 - Retry amplification & feedback oscillation: do stacked retries across layers multiply into `N x M` retry storms, or do adaptive thresholds lack hysteresis and flap around jitter?
+- Cross-layer budget ordering & blocking offload: does any synchronous blocking step, stretched timeout, or retry window violate an independent health, lease, watchdog, or stall ceiling in a coupled layer instead of offloading long-running work to bounded asynchronous execution with explicit progress status and cooperative cancellation?
 
 When you find a potential bug, trace the execution path. Don't just flag "this could be nil". Show the call chain that makes it nil.
 
@@ -30,6 +31,7 @@ Answering this often requires looking beyond the changed files. Read the surroun
 
 - Guard clauses that mask a deeper invariant violation
 - Retry logic that hides a broken contract
+- Timeout inflation or ad-hoc staging buffers in one layer that mask synchronous blocking or capacity defects in another layer
 - Type casts that silence a modeling error
 - A workaround: why is it needed? What would a proper fix look like?
 - A fix in module A that should really be a fix in module B's contract
@@ -60,6 +62,7 @@ Can you tell that this code works from reading it?
 - If this is a bug fix: is there a test for the bug?
 - If this touches an integration boundary: is the full path tested?
 - Conditional-branch & feature-matrix reachability: were non-default feature combinations (minimal/opt-out builds across all targets) and non-host target conditional branches actually compiled/type-checked, or left uncompiled without explicit `[Unverified Target Branch]` disclosure?
+- Scope-escalation completeness: if a task initially framed as lightweight, diagnostic, or test-only crossed into modifying production logic, shared contracts, concurrency, or bounds, did it run full boundary/budget checks and affected build profiles rather than stopping at a local happy-path test?
 - Symmetric-mock illusions & stale assertions: do cross-layer tests use shared wire/schema fixtures or non-mocked paths rather than symmetric per-side mocks that hide divergence, and are anchored source constants and assertions synced?
 - Check the real thing, not a proxy. If the code checks liveness via file mtime or cached state instead of reading the actual value, that's a verification gap.
 - For delegated or async work: does the code verify actual output artifacts, or does it trust self-reports and summaries?

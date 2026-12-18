@@ -13,6 +13,7 @@ Use this to turn working prototype code into reliable production software before
 
 ## 2. Timeouts, limits, and resource hygiene
 - **Every I/O and IPC operation has a timeout or cancellation path** — no infinite blocking on dead peers, stalled device links, or unresponsive sockets.
+- **Monotonic cross-layer timeout & budget ordering**: Verify that synchronous blocking steps and inner attempt/retry budgets remain strictly below every coupled layer's health-check, lease, watchdog, or stall-detection ceiling along the same causal path. Never mask a slow synchronous operation by stretching adjacent timeouts or retry windows past an enclosing ceiling; offload long-running work from shared control or event loops into bounded asynchronous execution with explicit progress/completion status and cooperative cancellation.
 - **Hard upper bounds** on message sizes, queue depths, retry counts, concurrency, and memory pools, plus **bounded cascading retry amplification** (a single retry owner per causal chain or a shared strictly decreasing `RetryBudget`) and **worst-case per-input-byte work & slot-hold bounds** at untrusted ingress (keyed hashing, linear-time parsing ceilings without unbounded backtracking, and partial-frame slowloris eviction).
 - **Leak-free under churn**: Repeated connect/disconnect, malformed frames, and error paths release all buffers, file descriptors, locks, and slots cleanly.
 
