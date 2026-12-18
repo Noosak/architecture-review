@@ -1,33 +1,30 @@
 ---
 name: production-readiness
-description: "Production hardening and release readiness checklist for systems software, embedded firmware, daemons, and services (release build flags, timeouts and resource bounds, fault recovery, graceful shutdown, security hygiene, observability, and verification gates). Use when preparing code for production deployment, hardening a prototype into a release, or reviewing operational readiness."
+description: "Production hardening and release readiness checklist for systems software, embedded firmware, daemons, and services (release builds, monotonic clocks/budgets, hot-path determinism, drain-before-free teardown, epoch fencing, fault recovery, threat-model proportionality, observability, and falsifiable gates). Use when hardening prototypes, preparing releases, or reviewing operational resilience."
 ---
 
 # Production Readiness Checklist
 
-Turn prototype code into reliable production software before release. Verify every applicable gate in [completion-gate-checklist.md](../systems-architecture/references/completion-gate-checklist.md) (`CG-05`..`CG-16`) against real code and tests — never mark ready by assumption.
+Verify every applicable gate in [completion-gate-checklist.md](../systems-architecture/references/completion-gate-checklist.md) (`CG-05`..`CG-18`) against real code and tests — never mark ready on assumption.
 
-## 1. Build, Optionality & Reproducible Release Artifacts
-- Verify production build configuration: release optimizations, LTO, symbol/debug stripping, locked dependencies (`Cargo.lock` / exact SDK pins), and zero reliance on debug-only asserts for safety (`CG-13`..`CG-15`).
-- Confirm target runtime ABI, CPU architecture, binary/memory section budgets, negative separation of split deliverables, and minimal-profile dependency closure exclusion.
+## 1. Build, Optionality & Reproducible Release Artifacts (`CG-15`..`CG-17`)
+- Verify release optimization flags, LTO/symbol stripping, locked dependencies (`Cargo.lock` / exact SDK pins), and zero reliance on debug asserts for safety (`CG-15`..`CG-17`).
+- Confirm target runtime ABI, CPU architecture, section budgets, negative separation of split binaries, and minimal dependency closure exclusion.
 
-## 2. Timeouts, Bounds & Resource Hygiene
-- **Bounded I/O & monotonic budget ordering (`CG-11`)**: Every I/O, IPC, and lock wait has a bounded timeout or cancellation path strictly below enclosing health, lease, watchdog, or stall ceilings; offload long blocking operations to bounded async tasks with cooperative cancellation.
-- **Hard limits & retry containment (`CG-10`, `CG-12`)**: Cap queue depths, frame sizes, concurrency, memory pools, per-byte parsing work, and partial-frame hold times; enforce a single retry owner (or decreasing `RetryBudget`) per causal chain.
-- **Leak-free churn & partial-init rollback (`CG-06`)**: Connect/disconnect churn, mid-init failures at step `k/N`, malformed frames, and cancellations cleanly reclaim buffers, descriptors, leases, and background tasks without clobbering active siblings.
+## 2. Timebases, Hot-Path Determinism & Resource Hygiene (`CG-08`, `CG-10`..`CG-14`)
+- **Monotonic clocks & budget ordering (`CG-11`, `CG-13`)**: Every timeout, lease, watchdog, and backoff uses a local monotonic clock (never wall-clock time or unaligned cross-clock timestamp subtraction), stays strictly below enclosing health/lease ceilings, and offloads slow work to cancellable async tasks.
+- **Hot-path determinism & bounded backpressure (`CG-08`, `CG-10`, `CG-12`, `CG-14`)**: Pre-allocate fixed data-plane rings/pools (zero hot-path heap alloc/format/locks); never put `drop-oldest`/`drop-newest` on discrete control channels; increment explicit discontinuity/drop counters on lossy streams; cap retries (`RetryBudget`), per-byte parsing work, and partial-frame holds.
+- **Churn, epoch fencing & teardown drain (`CG-06`, `CG-07`)**: Unwind failed step `k/N` init (`1..k-1`) without clobbering siblings; fence reusable slots/handles with monotonic `generation`/`epoch` IDs against late callbacks; ban detached threads and shut down strictly as `Stop Admission -> Cancel -> Bounded Drain/Join -> Free Pools`.
 
-## 3. Fault Handling, Compatibility & Crash Consistency
-- **Error classification preservation (`CG-08`)**: Validate untrusted inputs at boundaries; preserve retryable vs. fatal error taxonomy across IPC/FFI boundaries without panics or opaque string flattening.
-- **Crash-consistent storage & rolling wire contracts (`CG-05`)**: Persist state atomically (`write-temp -> fsync -> atomic rename` or A/B slots with `magic/version/length/integrity` headers); enforce explicit version/capability negotiation and fail-closed mismatch rejection on decoupled local IPC or cross-device wire peers.
-- **Idempotent restart & recovery**: Drain in-flight work deterministically on shutdown and recover cleanly after process restart, link drop, or host reboot.
+## 3. Fault Handling, Compatibility & Threat Alignment (`CG-03`, `CG-05`, `CG-09`)
+- **Parse-at-ingress & error preservation (`CG-03`, `CG-09`)**: Validate untrusted wire/file/IPC inputs once at trust boundaries (`offset+len` overflow, bounds, path traversal); preserve typed error classes (`Transient/Busy`, `StaleEpoch`, `PermissionDenied`, `Unsupported`, `FatalFault`) without silent `let _ =` discards or panics.
+- **Threat-model proportionality (`CG-03`)**: Match security controls to declared tier requirements — never weaken enforced privilege isolation or bolt redundant auth state onto explicitly non-threat-modeled local/open paths.
+- **Crash-consistent storage & rolling wire contracts (`CG-05`)**: Commit persisted state atomically (`write-temp -> fsync -> atomic rename` or A/B slots + `magic/version/length/integrity` headers); negotiate versions fail-closed across decoupled IPC or cross-device wire peers.
 
-## 4. Security & Operational Boundaries
-- Run services with least privilege and restricted config/key file permissions; never emit secrets, tokens, or private keys in logs, errors, or temp files.
-- Keep listener bind addresses and firewall/export scope explicitly scoped (no unintended WAN exposure).
+## 4. Operational Boundaries & Observability
+- Run services with least privilege, restricted key/config permissions, intentional firewall/listener scopes, and zero leaked secrets/tokens in logs or errors.
+- Expose structured boundary-rejection counters, drop counts, retries, timeouts, active sessions, and latency metrics without hot-path allocations.
 
-## 5. Observability & Diagnostics
-- Emit structured lifecycle, fault, and boundary-rejection counters (errors by cause, retries, timeouts, queue drops, active sessions, latency) without hot-path allocations or log storms.
-
-## 6. Release Verification Gate (`CG-15`, `CG-16`)
-- Clean test suite + static analysis (`clippy`, `clang-tidy`, sanitizers) green on the exact commit being shipped across modified non-default features and conditionally-guarded targets.
-- Assert **exact error variants/codes** on negative tests (never bare `is_err()`), verify **end-of-test resource/byte conservation** (`active_leases == 0`, `bytes_sent == bytes_verified`), run real target smoke checks (not symmetric mocks only), and pair with `blast-radius` and `benchmark-checklist`.
+## 5. Release Verification Gate (`CG-17`, `CG-18`)
+- Clean tests + linters/sanitizers green across modified non-default features and conditionally-guarded targets (`[Unverified Modified Target]` if skipped).
+- Keep timing/IO injectable (`Sans-I/O`), ban fixed `sleep(...)` sync in concurrency tests, assert exact error variants/codes (never bare `is_err()`), verify end-of-test conservation (`active_leases == 0`), and pair with `blast-radius` + `benchmark-checklist`.

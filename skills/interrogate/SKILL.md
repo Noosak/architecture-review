@@ -23,8 +23,8 @@ Before spawning reviewers, state the intent in one clear paragraph from the user
 
 Launch 2 independent read-only reviewers in parallel (e.g., via read-only research subagents or parallel verifier workers):
 
-- **Reviewer A (Deep correctness & architecture)**: `Model: "inherit"` (or `"pro"`), focusing on invariants, concurrency/state transitions, edge cases, and boundary contracts.
-- **Reviewer B (Fast adversarial & failure modes)**: `Model: "flash"` (or a second independent model if in `/swarm`), focusing on regression paths, error handling, security/resource leaks, and maintainability traps.
+- **Reviewer A (Deep correctness & architecture)**: `Model: "inherit"` (focus on invariants, concurrency/teardown/epoch safety, boundary contracts, and hot-path determinism).
+- **Reviewer B (Adversarial edge cases & regression modes)**: `Model: "inherit"` by default (focus on regression paths, error-taxonomy preservation, input/security bounds, test falsifiability, and maintainability traps; pass another model only if the user explicitly requests cross-model review or inside `/swarm`).
 
 Read `references/reviewer-prompt.md`, `references/rubric.md`, and `references/code-quality-review.md`, and fill in the template for every reviewer with the stated intent, the diff or file contents, and both rubrics.
 

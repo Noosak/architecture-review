@@ -15,8 +15,10 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parent.parent
 LOG_PY = REPO_ROOT / "skills" / "show-me-your-work" / "scripts" / "log.py"
 LOG_SH = REPO_ROOT / "skills" / "show-me-your-work" / "scripts" / "log.sh"
-TRIAGE_PY = REPO_ROOT / "scripts" / "diff_gate_triage.py"
+CANONICAL_TRIAGE_PY = REPO_ROOT / "skills" / "systems-architecture" / "scripts" / "diff_gate_triage.py"
+WRAPPER_TRIAGE_PY = REPO_ROOT / "scripts" / "diff_gate_triage.py"
 AGENTS_MD = REPO_ROOT / "rules" / "AGENTS.md"
+INTERROGATE_MD = REPO_ROOT / "skills" / "interrogate" / "SKILL.md"
 CHECKLIST_MD = REPO_ROOT / "skills" / "systems-architecture" / "references" / "completion-gate-checklist.md"
 
 
@@ -41,13 +43,18 @@ class ArchitectureReviewSelfTest(unittest.TestCase):
             "Ban Lazy Plan Pointers",
             "diff_gate_triage.py",
             "Mandatory Gate Receipt",
+            "overrides **conflicting clauses only**",
             "`IF`",
             "`MUST`",
         ):
             self.assertIn(expected, agents_text)
+        self.assertNotIn("python scripts/diff_gate_triage.py", agents_text)
+
+        interrogate_text = INTERROGATE_MD.read_text(encoding="utf-8")
+        self.assertNotIn('Model: "flash"', interrogate_text)
 
         checklist_text = CHECKLIST_MD.read_text(encoding="utf-8")
-        for idx in range(1, 17):
+        for idx in range(1, 19):
             cg_id = f"CG-{idx:02d}"
             self.assertIn(cg_id, checklist_text, f"missing canonical gate item {cg_id}")
         self.assertIn("Mandatory Gate Receipt Template", checklist_text)
@@ -60,6 +67,8 @@ class ArchitectureReviewSelfTest(unittest.TestCase):
         verify_py = REPO_ROOT / "scripts" / "verify_plugin.py"
         self.assertTrue(verify_py.is_file())
         self.assertNotIn(b"\r\n", verify_py.read_bytes())
+        self.assertTrue(CANONICAL_TRIAGE_PY.is_file())
+        self.assertNotIn(b"\r\n", CANONICAL_TRIAGE_PY.read_bytes())
 
         for p in sorted(REPO_ROOT.rglob("*")):
             if not p.is_file() or ".git" in p.parts or "__pycache__" in p.parts:
@@ -145,7 +154,6 @@ class ArchitectureReviewSelfTest(unittest.TestCase):
             self.assertEqual(seen_phases, {f"phase-{i}" for i in range(worker_count)})
 
     def test_diff_gate_triage_detects_high_risk_diff_signals(self) -> None:
-        self.assertNotIn(b"\r\n", TRIAGE_PY.read_bytes(), "diff_gate_triage.py must use LF endings")
         with tempfile.TemporaryDirectory() as tmp:
             repo = Path(tmp)
             for cmd in (
@@ -170,14 +178,20 @@ class ArchitectureReviewSelfTest(unittest.TestCase):
             (repo / "tools" / "build.sh").write_text("#!/bin/sh\necho updated\n", encoding="utf-8")
             cfg_line = "#[" + 'cfg(feature = "diag-mode")]'
             err_line = "    assert!(res." + "is_err());"
-            unwrap_line = "    let _ = val." + "unwrap();"
+            unwrap_line = "    let _val = val." + "unwrap();"
+            swallow_line = "    let _" + " = send_reply();"
+            wall_line = "    let _ts = std::time::System" + "Time::now();"
+            sleep_line = "    std::thread::" + "sleep(dur);"
             (repo / "src" / "common_helpers.rs").write_text(
                 "\n".join(
                     [
                         cfg_line,
                         "pub fn decode_frame_header() {}",
-                        "pub fn bad_panic(val: Option<u8>) {",
+                        "pub fn bad_impl(val: Option<u8>) {",
                         unwrap_line,
+                        swallow_line,
+                        wall_line,
+                        sleep_line,
                         "}",
                         err_line,
                     ]
@@ -186,24 +200,40 @@ class ArchitectureReviewSelfTest(unittest.TestCase):
                 encoding="utf-8",
             )
 
-            proc_json = subprocess.run(
-                [sys.executable, "-B", str(TRIAGE_PY), "--repo", str(repo), "--json"],
+            proc_canon = subprocess.run(
+                [sys.executable, "-B", str(CANONICAL_TRIAGE_PY), "--repo", str(repo), "--json"],
                 check=True,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
                 text=True,
             )
-            data = json.loads(proc_json.stdout)
+            proc_wrap = subprocess.run(
+                [sys.executable, "-B", str(WRAPPER_TRIAGE_PY), "--repo", str(repo), "--json"],
+                check=True,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+            )
+            self.assertEqual(proc_canon.stdout, proc_wrap.stdout)
+
+            data = json.loads(proc_canon.stdout)
             gates = data["triggered_gates"]
-            for expected_gate in ("CG-01", "CG-02", "CG-03", "CG-08", "CG-13", "CG-14", "CG-15", "CG-16"):
+            for expected_gate in ("CG-01", "CG-02", "CG-03", "CG-09", "CG-11", "CG-15", "CG-16", "CG-17", "CG-18"):
                 self.assertIn(expected_gate, gates, f"missing {expected_gate} in {gates}")
 
             cg02_ev = " ".join(item["evidence"] for item in gates["CG-02"])
             self.assertIn("src/common_helpers.rs", cg02_ev)
             self.assertIn("src/old.rs", cg02_ev)
 
+            cg09_text = " ".join(item["reason"] for item in gates["CG-09"])
+            self.assertIn("Silent result/exception discard", cg09_text)
+            cg11_text = " ".join(item["reason"] for item in gates["CG-11"])
+            self.assertIn("Wall-clock API added", cg11_text)
+            cg18_text = " ".join(item["reason"] for item in gates["CG-18"])
+            self.assertIn("Fixed sleep call added", cg18_text)
+
             proc_human = subprocess.run(
-                [sys.executable, "-B", str(TRIAGE_PY), "--repo", str(repo)],
+                [sys.executable, "-B", str(CANONICAL_TRIAGE_PY), "--repo", str(repo)],
                 check=True,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,

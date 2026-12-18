@@ -1,77 +1,60 @@
 ---
 name: systems-architecture
-description: "First-principles architecture design methodology for systems, protocol, embedded, and backend software (single-objective micro/macro module boundaries, zero-leakage single-decision-source contracts, semantic/control/predicate orthogonality, pre-code formal boundary proofs, pre-expansion empirical verification, bounded concurrency, 3-tier evolution contracts, and lightweight ADRs). Use when designing a new subsystem, planning a major refactor, defining module/protocol boundaries, or evaluating competing designs."
+description: "First-principles architecture methodology for systems, protocol, embedded, and backend software (module splits, new backends, CLI/IPC/RPC subcommands, queues/rings, state machines, slot/handle fencing, teardown drain, monotonic timers/timeouts, 3-tier compatibility, Sans-I/O seams, formal boundary proofs, and ADRs). Activate not only for greenfield subsystem design or major refactors, but whenever adding a feature, protocol handler, driver backend, concurrency lifecycle, or queue/timeout boundary."
 ---
 
 # Systems Architecture Design
 
-Design from first principles for boundary purity, bounded resources, and provable failure modes **before** writing implementation code. Execute [references/completion-gate-checklist.md](./references/completion-gate-checklist.md) (`CG-01`..`CG-16`) as a dedicated gate before marking non-trivial work done.
+Design from first principles for boundary purity, deterministic execution, and provable failure modes **before** writing code. Execute [references/completion-gate-checklist.md](./references/completion-gate-checklist.md) (`CG-01`..`CG-18`) as a dedicated gate before marking non-trivial work done.
 
-## 1. First-Principles Modularity (Micro & Macro Layers)
+## 1. First-Principles Modularity, Ingress & Threats
 
-Apply the same discipline recursively to atomic functions and composite architectural layers:
 - **Single core design goal**: Every module owns one stated responsibility judged by long-term structural soundness and portability — never distorted for short-term convenience.
-- **Zero-leakage, single-decision-source contracts**: Negotiate domain capabilities only; never leak internal pool partitioning or concrete runtime state machines. Exported readiness/admission/budget checks MUST derive from the same rule that enforces execution, and every advertised capability must hold unconditionally without hidden starvation or deadlock.
-- **Semantic & ownership orthogonality**: Keep workloads with conflicting ordering, mutability, lifecycle, or latency semantics on distinct native abstractions. When multiple policies react to shared state, give each input/failure class a single owner with idempotent trigger handling.
-- **Predicate & signal orthogonality**: Keep reversible advisory warnings separate from irreversible state transitions (rejection, cancellation, fallback, overwrite); each consequence class owns its own predicate.
-- **Commit ordering & overhead-inclusive margins**: Publish state release, admission credits, or readiness only *after* side-effect completion; include metadata/alignment overhead in capacity bounds and re-check headroom after external allocations.
-- **Fix limiters inside their owning module**: Solve bottlenecks where they originate — never stretch adjacent timeouts, retry windows, or staging buffers to mask another module's blocking or capacity defect.
+- **Zero-leakage, single-decision-source contracts**: Negotiate domain capabilities only; never leak internal pool partitioning or concrete runtime state machines. Exported readiness/admission/budget checks MUST derive from the same rule that enforces execution, and every advertised capability must hold unconditionally.
+- **Semantic, predicate & clock orthogonality**: Keep discrete reliable control separate from lossy streams, reversible advisory warnings separate from irreversible transitions, and unsynchronized clock domains orthogonal.
+- **Parse, don't validate at trust ingress (`CG-03`)**: Validate untrusted wire, file, or IPC inputs once at the boundary (`offset + len` overflow, bounds, path traversal, state preconditions) into constrained internal types rather than scattering defensive checks internally.
+- **Threat-model proportionality (`CG-03`)**: Security mechanisms must match the build tier's declared threat model — never weaken enforced privilege boundaries, and never inject phantom auth/crypto state machines into tiers that explicitly exempt network/local threat models.
+- **Commit ordering & fix limiters at home (`CG-08`)**: Publish credits/releases only after side-effect commit (including metadata overhead), and fix throughput/blocking bottlenecks inside the owning module rather than warping adjacent timeouts.
 
 ## 2. Pre-Code Verification Gate (`Abstract -> Prove -> Measure -> Implement`)
 
-Before writing implementation code for a subsystem, protocol change, resource redesign, or cross-layer refactor:
-1. **Abstract design & budgets**: Specify throughput/latency/memory limits, canonical data shapes, ownership lifecycles, trust boundaries, and invariants.
-2. **Pre-split contract freeze**: Before dispatching parallel workstreams, freeze shared lower-level interfaces (`1:1` owner per resource/state, profile visibility) so tracks cannot invent duplicate wrappers.
-3. **Formal boundary pre-verification**: Verify layer DAG / sibling isolation (`L0..LN`, `A ⊥ B`), Z3 bit-vector/capacity bounds quantified across all valid runtime granularities, and TLA+/model-checked lifecycle concurrency upfront.
-4. **Empirical check before expansion**: When competing forks rest on quantitative assumptions, run a minimal controlled experiment (`benchmark-checklist`) first, identify the true limiter, and state whether boundary regimes (saturation, contention, errors) were tested.
-5. **Scope-triggered escalation**: Rigor tracks the highest-risk artifact modified. If a spike, doc, diagnostic, or test crosses into production code, shared contracts, concurrency, or bounds, pause and run Sections 2 and 7 across all affected build profiles.
+Before coding a new subsystem, protocol change, resource redesign, or cross-layer refactor:
+1. **Abstract design & budgets**: Specify throughput/latency/memory limits, canonical data shapes, ownership/epoch lifecycles, trust boundaries, and invariants.
+2. **Pre-split contract freeze**: Freeze shared lower-level interfaces (`1:1` owner per resource/state, profile visibility) before spawning parallel workstreams.
+3. **Formal boundary pre-verification**: Verify layer DAG (`L0..LN`, `A ⊥ B`), Z3 bit-vector/bounds across all negotiated runtime granularities, and TLA+ concurrency (including epoch fencing and teardown drain ordering).
+4. **Empirical check before expansion**: Run a minimal controlled experiment (`benchmark-checklist`) on quantitative forks first, identifying the true limiter and boundary regimes tested.
+5. **Scope-triggered escalation**: Rigor tracks the highest-risk artifact modified. Crossing from a spike, doc, diagnostic, or test into production logic immediately activates Sections 2 and 7.
 
-## 3. Hard Layer Isolation & Interface Hygiene
+## 3. Hard Layer Isolation, Seams & Interface Hygiene
 
-- **Mechanism vs. domain semantics**: Transport, framing, retry, scheduling, and buffer pools remain free of upper-layer protocol or application semantics.
-- **Independent sibling adapters**: Peer adapters depend only on narrow core contracts, never on sibling adapters.
-- **Protocol- & workflow-native abstractions**: Model PAL/HAL layers on standard specs and workflows — never vendor SDK internal callbacks, coincidental unit alignments, or unsafe asynchronous thread termination.
-- **Small interfaces & anti-vertex-collapsing**:
-  - Keep cohesive single contracts (`1 capability contract <-> 1 unit`); reject catch-all umbrella files (`*common*`, `*misc*`, omnibus headers) and hidden singletons.
-  - Isolate multi-backend conditional code behind a thin facade (`1 backend <-> 1 dedicated unit`) instead of concatenating OS/driver variants into horizontal conditional monoliths.
-  - Keep composition roots declarative (wiring and startup only — never absorb payload parsers or data-plane engines to dodge layer rules).
-  - Forbid pass-through skip-layer re-exports and global mutable callback hooks; scope mutable state to instances with clean reset/re-init paths.
-- **Transitive config, ABI & build-matrix hygiene**:
-  - Public interfaces must not transitively expose forbidden siblings, global config macros, or unguarded conditional struct fields that drift across translation units.
-  - Assert both manifest optionality and resolved minimal-profile dependency graphs (compiling a minimal profile alone does not prove optional heavy deps stay out), and keep minimal entrypoints/help self-consistent.
-  - Compile and type-check modified non-default feature sets and cross-target conditional branches, or mark skipped branches `[Unverified Target Branch]`.
-- **Wrapper forwarding, exhaustive dispatch & error preservation**: Forbid silent-dropping wrapper defaults, avoid wildcard matching that hides missing cases, and preserve structured error classes (`Transient/Busy`, `StaleEpoch`, `PermissionDenied`, `Unsupported`, `FatalFault`) across FFI/IPC/layer boundaries.
-- **Boundary-edge observability**: Export low-overhead, side-effect-free counters for rejections by cause, utilization extremes, fallbacks, and timeouts.
+- **Mechanism vs. domain semantics & independent siblings**: Keep transport/framing/buffer substrates free of upper-layer protocol semantics; peer adapters depend only on narrow core contracts.
+- **Protocol- & workflow-native abstractions**: Model PAL/HAL layers on standard protocols/workflows — never vendor SDK internal callbacks, coincidental unit alignments, or unsafe async thread termination.
+- **Small interfaces & anti-vertex-collapsing (`CG-01`)**:
+  - Keep cohesive contracts (`1 capability <-> 1 unit`) and isolate backends (`1 backend <-> 1 dedicated file` behind a thin facade); reject catch-all `*common*`/`*misc*` files and single-file multi-OS monoliths.
+  - Keep composition roots declarative and forbid pass-through re-export laundering or global mutable callback hooks.
+- **Sans-I/O deterministic testability seams (`CG-18`)**: Separate protocol/scheduler logic from wall-clock reads and physical I/O behind injectable seams so timeouts, wrap-around, and reordering replay deterministically without `sleep(...)` sync.
+- **Transitive config, ABI & build-matrix hygiene (`CG-03`, `CG-15`, `CG-17`)**: Isolate public headers/structs from forbidden siblings and raw global config macros; assert resolved minimal dependency graphs exclude optional heavy crates and keep minimal entrypoints consistent; compile/check non-default features and cross-target branches (or mark `[Unverified Target Branch]`).
+- **Wrappers, dispatch & error preservation (`CG-04`, `CG-09`)**: Forbid silent wrapper method drops, exhaustive-match bypasses, and silent error swallowing (`let _ =` / empty `catch`); preserve structured error classes (`Transient/Busy`, `StaleEpoch`, `PermissionDenied`, `Unsupported`, `FatalFault`) across FFI/IPC boundaries.
 
-## 4. Concurrency, Execution Topology, and Backpressure
+## 4. Concurrency, Data Planes, Timebases & Lifecycle Safety
 
-- **Single-owner state & explicit handoffs**: Prefer explicit bounded channels, immutable snapshots, or handle transfers over scattered fine-grained locks.
-- **Event-driven isolation & context safety**: Keep slow/blocking I/O off latency-critical paths; enforce transitive call-context compatibility (never reach blocking/foreign operations from ISR, atomic, or held-lock callers; never block on the serial executor/lock needed by the unblocker).
-- **Bounded queues & explicit overflow**: Every queue/buffer declares a finite capacity and deterministic overflow behavior (`block`, `backpressure`, `drop-oldest`, or typed error).
-- **Single retry owner & adaptive hysteresis**: Assign automatic retry to at most one layer per causal chain (or pass a decreasing `RetryBudget`); require `enter != exit` hysteresis on adaptive mode switches.
-- **Monotonic cross-layer timing & async offload**: Keep inner blocking steps and attempt budgets strictly smaller than enclosing lease/watchdog/health ceilings; offload slow work to bounded async execution with progress status and cooperative cancellation.
-- **Two-phase acquisition & reverse partial-init rollback**: On step `k/N` initialization, attach, or enrollment failure/cancellation, unwind steps `1..k-1` in reverse order without clobbering active sibling instances.
-- **Explicit finite state machines**: Define legal transitions, absolute deadlines, idempotent trigger consumption, and clean teardown/reset semantics.
+- **Control-plane vs. data-plane decoupling & hot-path determinism (`CG-10`)**: Pre-allocate fixed pools/rings at init; keep high-rate/real-time paths free of per-packet heap allocations, string formatting, shared control locks, and unbounded `O(N)` scans.
+- **Single-owner handoffs, call context & bounded backpressure (`CG-08`, `CG-10`)**: Prefer single-owner state and bounded handoffs; keep ISR/lock-held callers non-blocking and block-free on shared serial executors. Ban lossy overwrite (`drop-oldest`/`drop-newest`) on discrete control channels; lossy stream rings MUST increment explicit discontinuity/drop counters.
+- **Monotonic clock & clock-domain orthogonality (`CG-11`)**: Use local monotonic clocks (`CLOCK_MONOTONIC` / `Instant`) for every timeout, lease, backoff, watchdog, and elapsed measurement — never wall-clock time; never subtract raw timestamps across unsynchronized clock domains or couple transport propagation delay into internal timebases.
+- **Generation / Epoch fencing (`CG-07`)**: Pair every reusable slot, async handle, timer, or reconnectable session ID with a monotonic `generation`/`epoch` counter; check epoch on return/completion so delayed or stale completions fail/drop cleanly without ABA corruption.
+- **Partial-init reverse rollback & Drain-Before-Free teardown (`CG-06`)**: Unwind failed step `k/N` initialization (`1..k-1`) in reverse without clobbering siblings. Ban detached orphan threads/tasks; shut down strictly as **`Stop Admission -> Signal/Cancel -> Bounded Drain/Join -> Free Underlying Pools/Handles`**.
+- **Single retry owner, adaptive hysteresis & monotonic budgets (`CG-12`, `CG-13`)**: Keep one `RetryBudget` owner per causal chain, `enter != exit` hysteresis on mode switches, inner blocking waits strictly shorter than enclosing ceilings, and slow work offloaded to cancellable async tasks.
 
-## 5. Wire Formats and Clean Evolution (3-Tier Taxonomy)
+## 5. Wire Formats and Clean Evolution (3-Tier Taxonomy, `CG-05`)
 
-Classify every modified contract explicitly rather than applying one rule blindly:
-1. **Co-deployed internal single-binary / single-repo interfaces**: Migrate all callers and delete legacy compatibility shims in the same change. For **Extract-and-Retire** splits into lower leaf crates, delete old copies and re-point callers; where layering forbids direct import, lock mirrored constants/limits with compile-time equality assertions at the bridging layer.
-2. **Decoupled cross-process local IPC & cross-device rolling wire contracts**: When peers evolve asynchronously (e.g., daemon <-> CLI/plugin or host <-> flashed firmware), require explicit version/capability negotiation, defined handling for unknown fields/TLVs, and fail-closed version-mismatch errors rather than silent misinterpretation.
-3. **Durable persisted storage / NVM state**: Pin endianness, framing, and `magic + version + length + integrity (CRC/hash)` headers; commit via `write-temp -> fsync -> atomic rename` or A/B journaled slots and test `v(N-1)` migration or fail-closed rejection.
+1. **Co-deployed internal single-binary / single-repo contracts**: Migrate all callers and delete legacy compatibility shims in one wave; apply `1:1` **Extract-and-Retire** (`CG-02`: delete duplicates or lock cross-layer constants with compile-time equality asserts).
+2. **Decoupled cross-process local IPC & cross-device rolling wire contracts**: Require explicit version/capability negotiation, defined unknown-field/TLV behavior, and fail-closed version-mismatch rejection.
+3. **Durable persisted storage / NVM state**: Pin endianness and `magic + version + length + integrity (CRC/hash)` headers; commit atomically (`write-temp -> fsync -> atomic rename` or A/B journaled slots) and test `v(N-1)` migration or rejection.
 
 ## 6. Lightweight ADR for Non-Trivial Forks
 
-Before implementing a non-trivial fork, capture a short ADR:
-1. **Context & constraints** (problem, limits, pre-expansion empirical data)
-2. **Options considered** (`>= 2` real designs, including simplest baseline)
-3. **Decision & rationale** (first principles, boundary purity, binding limits)
-4. **Boundary & Invariant Contract** (feeds `arch-boundary-audit` & `blast-radius`): Layer rank (`L0..LN`), Sibling isolation (`A ⊥ B`), Core invariants (`1–3` Z3/TLA+/test claims)
-5. **Tradeoffs & risks** (what gets harder, mitigation/detection)
-6. **Execution & verification plan** (formal checks, stress/conservation tests, benchmarks; expand a concrete **`Pre-Commit Completion Gate`** step listing `diff_gate_triage.py` plus exact feature/script commands rather than vague `"Run CG-01..CG-16"` pointers)
+Before implementing a non-trivial fork, write a brief ADR covering: (1) Context & quantitative data, (2) `>= 2` Concrete options, (3) First-principles decision, (4) Boundary & Invariant Contract (Layer rank `L0..LN`, Sibling isolation `A ⊥ B`, Core invariants), (5) Tradeoffs/risks, and (6) Explicit Verification Plan expanding concrete feature/script commands + `<skill_dir>/scripts/diff_gate_triage.py` inside a dedicated **Pre-Commit Completion Gate** step (never bare `"Run CG-01..CG-18"` stubs).
 
 ## 7. Pre-Commit Completion Gate (No Receipt = Incomplete)
 
-Run `python "<architecture-review>/scripts/diff_gate_triage.py" --repo <repo>` against the change, verify every triggered gate in [references/completion-gate-checklist.md](./references/completion-gate-checklist.md) (`CG-01`..`CG-16`), and output the **Gate Receipt** table (`Gate | Verdict | Command / file:line Proof`) before committing or finishing:
-- Cover cohesion/anti-collapsing (`CG-01`..`CG-04`), compatibility/rollback/error taxonomy (`CG-05`..`CG-08`), concurrency/budgets/numerical safety (`CG-09`..`CG-12`), and minimal dep graph, negative split-artifact separation, end-to-end diff-to-gate execution, falsifiable exact error-variant + resource-conservation tests, and doc/anchor sync (`CG-13`..`CG-16`).
-- Disclose every unexecuted conditionally-guarded target or inactive branch explicitly as `[Unverified Modified Target]` / `[Unverified Target Branch]`.
+Locate `scripts/diff_gate_triage.py` next to this `SKILL.md` (`<skill_dir>/scripts/diff_gate_triage.py`), run `python3` (or `python`) `-B "<skill_dir>/scripts/diff_gate_triage.py" --repo <repo>`, verify every triggered gate in [references/completion-gate-checklist.md](./references/completion-gate-checklist.md) (`CG-01`..`CG-18`), and output the **Gate Receipt** table before committing or finishing (disclosing skipped targets as `[Unverified Modified Target]` / `[Unverified Target Branch]`).
