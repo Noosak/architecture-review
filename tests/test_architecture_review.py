@@ -52,6 +52,28 @@ class ArchitectureReviewSelfTest(unittest.TestCase):
             self.assertIn(cg_id, checklist_text, f"missing canonical gate item {cg_id}")
         self.assertIn("Mandatory Gate Receipt Template", checklist_text)
 
+    def test_repo_budgets_and_lf_hygiene(self) -> None:
+        self.assertTrue((REPO_ROOT / "CONTRIBUTING.md").is_file())
+        hook_path = REPO_ROOT / ".githooks" / "pre-commit"
+        self.assertTrue(hook_path.is_file())
+        self.assertNotIn(b"\r\n", hook_path.read_bytes())
+        verify_py = REPO_ROOT / "scripts" / "verify_plugin.py"
+        self.assertTrue(verify_py.is_file())
+        self.assertNotIn(b"\r\n", verify_py.read_bytes())
+
+        for p in sorted(REPO_ROOT.rglob("*")):
+            if not p.is_file() or ".git" in p.parts or "__pycache__" in p.parts:
+                continue
+            rel = p.relative_to(REPO_ROOT).as_posix()
+            if p.suffix.lower() in {".md", ".py", ".sh", ".json", ".toml", ".tsv"}:
+                self.assertNotIn(b"\r\n", p.read_bytes(), f"CRLF line endings found in {rel}")
+            if p.suffix.lower() == ".md":
+                for lineno, line in enumerate(p.read_text(encoding="utf-8").splitlines(), 1):
+                    self.assertLess(len(line), 600, f"Markdown line >= 600 chars: {rel}:{lineno}")
+            elif p.suffix.lower() == ".py":
+                line_count = len(p.read_text(encoding="utf-8").splitlines())
+                self.assertLess(line_count, 800, f"Python file >= 800 lines: {rel}")
+
     def test_log_sh_has_strict_lf_line_endings(self) -> None:
         raw = LOG_SH.read_bytes()
         self.assertNotIn(b"\r\n", raw, "log.sh must use strict LF line endings")
