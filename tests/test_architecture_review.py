@@ -278,9 +278,14 @@ class ArchitectureReviewSelfTest(unittest.TestCase):
             gates = json.loads(proc.stdout)["triggered_gates"]
             self.assertIn("CG-01", gates)
             cg01_ev = " ".join(i["evidence"] for i in gates["CG-01"])
+            cg01_reason = " ".join(i["reason"] for i in gates["CG-01"])
             self.assertIn("total=", cg01_ev)
             self.assertIn("prod=", cg01_ev)
             self.assertIn("inline_test=", cg01_ev)
+            self.assertIn(
+                "move #[cfg(test)] to a dedicated test file — do NOT split the cohesive production module",
+                cg01_reason,
+            )
 
             # Python docstring/string literals must not trigger CG-03.
             cg03_ev = " ".join(i["evidence"] for i in gates.get("CG-03", []))
@@ -337,6 +342,121 @@ class ArchitectureReviewSelfTest(unittest.TestCase):
             self.assertIn("[CG-13] Short-timeout wakeup (<=250ms)", out)
             self.assertIn("[CG-13] Asymmetric or hardcoded write_timeout vs read_timeout", out)
             self.assertIn("Pass Criteria (all triggered gates MUST satisfy before PASS):", out)
+
+    def test_diff_gate_triage_detects_cross_file_unbuffered_io_and_shallow_fragmentation(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            for cmd in (
+                ["git", "-C", str(repo), "init"],
+                ["git", "-C", str(repo), "config", "user.name", "Test User"],
+                ["git", "-C", str(repo), "config", "user.email", "test@example.invalid"],
+            ):
+                subprocess.run(cmd, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+
+            (repo / "src" / "session").mkdir(parents=True)
+            (repo / "src" / "codec").mkdir(parents=True)
+            (repo / "src" / "session" / "mod.rs").write_text("mod driver;\nmod state;\nmod tiny_waker;\nmod extra;\n", encoding="utf-8")
+            (repo / "src" / "session" / "driver.rs").write_text(
+                "\n".join(
+                    [
+                        "use std::net::TcpStream;",
+                        "pub fn run(mut stream: TcpStream) {",
+                        "    let _ = stream.set_nodelay(true);",
+                        "    let _ = crate::codec::read_frame(&mut stream);",
+                        "}",
+                    ]
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            (repo / "src" / "session" / "state.rs").write_text(
+                "\n".join(
+                    [
+                        "pub(super) struct SharedState {",
+                        "    pub(super) f1: u32,",
+                        "    pub(super) f2: u32,",
+                        "    pub(super) f3: u32,",
+                        "    pub(super) f4: u32,",
+                        "    pub(super) f5: u32,",
+                        "    pub(super) f6: u32,",
+                        "}",
+                        "pub(super) fn step(",
+                        "    _a: u32, _b: u32, _c: u32, _d: u32,",
+                        "    _e: u32, _f: u32, _g: u32, _h: u32,",
+                        ") {}",
+                    ]
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            (repo / "src" / "session" / "tiny_waker.rs").write_text(
+                "pub(super) struct Waker;\n" * 10,
+                encoding="utf-8",
+            )
+            (repo / "src" / "session" / "extra.rs").write_text(
+                "\n".join(
+                    [
+                        "#[allow(clippy::too_many_arguments)]",
+                        "pub(super) fn helper(_a: u8, _b: u8, _c: u8, _d: u8, _e: u8, _f: u8, _g: u8, _h: u8) {}",
+                    ]
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            (repo / "src" / "codec" / "frame_reader.rs").write_text(
+                "\n".join(
+                    [
+                        "use std::io::{self, Read};",
+                        "pub fn read_frame<R: Read>(reader: &mut R) -> io::Result<()> {",
+                        "    let mut hdr = [0u8; 8];",
+                        "    reader.read_exact(&mut hdr)?;",
+                        "    let mut body = [0u8; 16];",
+                        "    reader.read_exact(&mut body)?;",
+                        "    Ok(())",
+                        "}",
+                    ]
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+
+            proc = subprocess.run(
+                [sys.executable, "-B", str(CANONICAL_TRIAGE_PY), "--repo", str(repo), "--json"],
+                check=True,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+            )
+            gates = json.loads(proc.stdout)["triggered_gates"]
+            cg10_hits = gates.get("CG-10", [])
+            self.assertTrue(
+                any("src/session/driver.rs" in h["evidence"] for h in cg10_hits),
+                f"expected CG-10 on unbuffered socket owner: {cg10_hits}",
+            )
+            self.assertTrue(
+                any(
+                    "src/codec/frame_reader.rs" in h["evidence"] and "BufRead" in h["reason"]
+                    for h in cg10_hits
+                ),
+                f"expected CG-10 multi-read Read parser without BufRead: {cg10_hits}",
+            )
+            cg01_hits = gates.get("CG-01", [])
+            self.assertTrue(
+                any("pub(super)" in h["reason"] and "src/session/state.rs" in h["evidence"] for h in cg01_hits),
+                f"expected CG-01 pub(super) sprawl: {cg01_hits}",
+            )
+            self.assertTrue(
+                any("High-arity" in h["reason"] and "src/session/state.rs" in h["evidence"] for h in cg01_hits),
+                f"expected CG-01 8-param fn: {cg01_hits}",
+            )
+            self.assertTrue(
+                any("High-arity" in h["reason"] and "src/session/extra.rs" in h["evidence"] for h in cg01_hits),
+                f"expected CG-01 too_many_arguments: {cg01_hits}",
+            )
+            self.assertTrue(
+                any("Micro-fragment" in h["reason"] and "src/session/tiny_waker.rs" in h["evidence"] for h in cg01_hits),
+                f"expected CG-01 micro-fragment: {cg01_hits}",
+            )
 
 
 if __name__ == "__main__":

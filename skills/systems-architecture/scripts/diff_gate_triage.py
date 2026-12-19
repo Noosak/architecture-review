@@ -69,10 +69,26 @@ DYNAMIC_ALLOC_RE = re.compile(
     r"(?:\bvec!\s*\[[^;\]]+;\s*(?![0-9_]+\s*\])[^;\]]+\]|\bVec::with_capacity\s*\(|\bbytearray\s*\(\s*(?![0-9_]+\s*\)))"
 )
 SOCKET_TYPE_RE = re.compile(r"\b(?:TcpStream|UnixStream|Socket)\b")
-BUFFERED_IO_RE = re.compile(r"\b(?:BufReader|BufWriter|AsyncRead|AsyncWrite|IoBuf)\b")
-UNBUFFERED_STREAM_IO_RE = re.compile(
-    r"(?:\.read_exact\s*\(|\.write_all\s*\(|\.write_vectored\s*\(|\brecv\s*\(|\bsend\s*\()"
+BUFFERED_IO_RE = re.compile(
+    r"\b(?:BufReader|BufWriter|BufRead|AsyncRead|AsyncWrite|Framed|IoBuf|bufio\.NewReader|bufio\.NewWriter)\b"
 )
+UNBUFFERED_STREAM_IO_RE = re.compile(
+    r"(?:\.read\s*\(|\.read_exact\s*\(|\.write\s*\(|\.write_all\s*\(|\.write_vectored\s*\(|"
+    r"\brecv\s*\(|\bsend\s*\(|\.set_nodelay\s*\(\s*true\s*\)|"
+    r"&mut\s+(?:stream|reader|writer|sock|conn)\b)"
+)
+GENERIC_READ_BOUND_RE = re.compile(r":\s*Read\b")
+GENERIC_BUFREAD_RE = re.compile(r"\bBufRead\b")
+MULTI_READ_CALL_RE = re.compile(r"(?:\bread_exact[A-Za-z0-9_]*\s*\(|\breader\.read\s*\()")
+ALLOW_MANY_ARGS_RE = re.compile(r"\btoo_many_arguments\b")
+PYLINT_MANY_ARGS_RE = re.compile(r"pylint\s*:[^\n]*\btoo-many-(?:positional-)?arguments\b")
+FN_DEF_START_RE = re.compile(
+    r"^\s*(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?(?:unsafe\s+)?(?:fn|def)\s+[A-Za-z_][A-Za-z0-9_]*"
+)
+PUB_SUPER_FIELD_RE = re.compile(r"\bpub\s*\(\s*super\s*\)\s+[A-Za-z_][A-Za-z0-9_]*\s*:")
+MICRO_EXEMPT_STEMS = {"mod", "lib", "main", "__init__", "index", "types", "error", "errors"}
+UMBRELLA_DIR_NAMES = {"scripts", "bin"}
+CONSOLIDATE_STEMS = {"mod", "lib", "__init__", "index"}
 TIMEOUT_CALL_RE = re.compile(
     r"\b(?:set_read_timeout|set_write_timeout|recv_timeout|wait_timeout|WSAPoll|epoll_wait|poll)\s*\("
 )
@@ -88,7 +104,7 @@ HARDCODED_READ_TIMEOUT_RE = re.compile(
 HUNK_HDR_RE = re.compile(r"^@@\s+-\d+(?:,\d+)?\s+\+(\d+)(?:,\d+)?\s+@@")
 
 GATE_PASS_CRITERIA: dict[str, str] = {
-    "CG-01": "Total file lines <= 800 (no inline-test excuse), 1 backend <-> 1 file, narrow stem",
+    "CG-01": "prod <= 800L & total <= 800L (extract #[cfg(test)] first; never chop <=800L cohesive state machines); no >=8-arg/pub(super)/<50L shallow splits; 1 backend <-> 1 file",
     "CG-02": "Delete duplicate copies (1:1 Extract-and-Retire) or lock mirrors with compile-time assert",
     "CG-03": "Parse untrusted inputs once at ingress; isolate cfg/ABI boundaries; proportional auth",
     "CG-04": "Forward defaulted wrapper methods; exhaustive match; >= 1 prod caller per guard",
@@ -97,7 +113,7 @@ GATE_PASS_CRITERIA: dict[str, str] = {
     "CG-07": "Monotonic generation/epoch fence on reusable slots/handles; drop stale callbacks",
     "CG-08": "No drop on control channels; drop counters on lossy rings; atomic boundary counters",
     "CG-09": "Preserve typed error classes; no bare unwrap/panic/let _ = discard in prod",
-    "CG-10": "0 per-frame alloc (pool/scratch); buffered read + flush-before-idle; O(1)/bounded pool for 1-to-N",
+    "CG-10": "0 per-frame alloc (pool/scratch); wrap sockets in BufReader/BufWriter (+ BufRead/slice parsers) with burst flush-before-idle; O(1)/bounded pool for 1-to-N",
     "CG-11": "Local monotonic clocks only for timeouts/leases/elapsed; no cross-clock subtraction",
     "CG-12": "Single RetryBudget owner per causal chain; enter != exit adaptive hysteresis",
     "CG-13": "inner < outer timeout; symmetric configurable write_timeout; 0-Hz event cancel (no <=250ms polling)",
@@ -216,6 +232,139 @@ def _window_matches(
     return False
 
 
+def _count_fn_params(masked_lines: list[str], inline_test_lines: set[int], start_lineno: int) -> int:
+    """Count non-receiver top-level parameters in a `fn`/`def` signature starting at `start_lineno`."""
+    chunks: list[str] = []
+    max_ln = min(len(masked_lines), start_lineno + 30)
+    prefix_end: int | None = None
+    for ln in range(start_lineno, max_ln + 1):
+        if ln in inline_test_lines:
+            break
+        chunks.append(masked_lines[ln - 1])
+        sig_so_far = " ".join(chunks)
+        if prefix_end is None:
+            m0 = FN_DEF_START_RE.match(sig_so_far)
+            if not m0:
+                return 0
+            prefix_end = m0.end()
+        tail = sig_so_far[prefix_end:]
+        # Skip optional `<...>` generics and check whether parameter `(` has closed.
+        pos = 0
+        while pos < len(tail) and tail[pos].isspace():
+            pos += 1
+        if pos < len(tail) and tail[pos] == "<":
+            angle = 0
+            closed_gen = False
+            while pos < len(tail):
+                if tail[pos] == "<":
+                    angle += 1
+                elif tail[pos] == ">":
+                    angle -= 1
+                    if angle == 0:
+                        pos += 1
+                        closed_gen = True
+                        break
+                pos += 1
+            if not closed_gen:
+                continue
+        while pos < len(tail) and tail[pos].isspace():
+            pos += 1
+        if pos >= len(tail):
+            continue
+        if tail[pos] != "(":
+            return 0
+        depth = 0
+        closed_params = False
+        for ch in tail[pos:]:
+            if ch == "(":
+                depth += 1
+            elif ch == ")":
+                depth -= 1
+                if depth == 0:
+                    closed_params = True
+                    break
+        if closed_params:
+            break
+    sig = " ".join(chunks)
+    m = FN_DEF_START_RE.match(sig)
+    if not m:
+        return 0
+    pos = m.end()
+    # Skip optional generic parameter list `<...>` before `(`.
+    while pos < len(sig) and sig[pos].isspace():
+        pos += 1
+    if pos < len(sig) and sig[pos] == "<":
+        angle = 0
+        while pos < len(sig):
+            if sig[pos] == "<":
+                angle += 1
+            elif sig[pos] == ">":
+                angle -= 1
+                if angle == 0:
+                    pos += 1
+                    break
+            pos += 1
+    while pos < len(sig) and sig[pos].isspace():
+        pos += 1
+    if pos >= len(sig) or sig[pos] != "(":
+        return 0
+    paren = 0
+    bracket = 0
+    brace = 0
+    angle = 0
+    start_params = pos + 1
+    end_params = -1
+    for i in range(pos, len(sig)):
+        ch = sig[i]
+        if ch == "(":
+            paren += 1
+        elif ch == ")":
+            paren -= 1
+            if paren == 0:
+                end_params = i
+                break
+    if end_params < 0:
+        return 0
+    raw_params = sig[start_params:end_params]
+    parts: list[str] = []
+    cur: list[str] = []
+    paren = bracket = brace = angle = 0
+    for ch in raw_params:
+        if ch == "(":
+            paren += 1
+        elif ch == ")":
+            paren = max(0, paren - 1)
+        elif ch == "[":
+            bracket += 1
+        elif ch == "]":
+            bracket = max(0, bracket - 1)
+        elif ch == "{":
+            brace += 1
+        elif ch == "}":
+            brace = max(0, brace - 1)
+        elif ch == "<":
+            angle += 1
+        elif ch == ">":
+            angle = max(0, angle - 1)
+        elif ch == "," and paren == 0 and bracket == 0 and brace == 0 and angle == 0:
+            parts.append("".join(cur).strip())
+            cur = []
+            continue
+        cur.append(ch)
+    tail = "".join(cur).strip()
+    if tail:
+        parts.append(tail)
+    count = 0
+    for part in parts:
+        tok = re.sub(r"\s+", " ", part).strip()
+        if not tok:
+            continue
+        if tok in {"self", "&self", "&mut self", "mut self", "cls"} or tok.startswith("self:"):
+            continue
+        count += 1
+    return count
+
+
 def analyze_repo(repo: Path, base: str | None = None) -> dict[str, Any]:
     """Inspect repo diff + untracked files and emit structured CG-* trigger findings."""
     repo = repo.resolve()
@@ -231,6 +380,14 @@ def analyze_repo(repo: Path, base: str | None = None) -> dict[str, Any]:
 
     candidate_symbols: list[tuple[str, str, int]] = []
     file_cache: dict[str, tuple[list[str], set[int]]] = {}
+    dir_siblings: dict[str, list[str]] = defaultdict(list)
+    for rel_item in sorted({*tracked_files, *changed_files}):
+        if (
+            Path(rel_item).suffix.lower() in CODE_EXTENSIONS
+            and not is_test_path(rel_item)
+            and (repo / rel_item).is_file()
+        ):
+            dir_siblings[Path(rel_item).parent.as_posix()].append(rel_item)
 
     def _get_masked(rel_path: str) -> tuple[list[str], set[int]]:
         if rel_path not in file_cache:
@@ -256,6 +413,9 @@ def analyze_repo(repo: Path, base: str | None = None) -> dict[str, Any]:
         inline_test_lines: set[int] = set()
         prod_masked_text = ""
         has_unbuffered_socket = False
+        read_call_lines: list[int] = []
+        added_pub_super = False
+        pub_super_lines: list[int] = []
 
         if is_code:
             try:
@@ -272,11 +432,18 @@ def analyze_repo(repo: Path, base: str | None = None) -> dict[str, Any]:
 
             if not is_test and len(lines) > 800:
                 prod_count = len(lines) - len(inline_test_lines)
-                _add(
-                    "CG-01",
-                    "Code file exceeds 800-line hard cap; split cohesive submodules or extract inline tests so total <= 800",
-                    f"{rel} (total={len(lines)}, prod={prod_count}, inline_test={len(inline_test_lines)})",
-                )
+                if prod_count > 800:
+                    _add(
+                        "CG-01",
+                        "Production code exceeds 800-line cap; extract a deep cohesive submodule with a narrow interface (<=4 args, private state)",
+                        f"{rel} (prod={prod_count}, inline_test={len(inline_test_lines)}, total={len(lines)})",
+                    )
+                else:
+                    _add(
+                        "CG-01",
+                        "Inline tests push file past 800 lines while production code fits (<=800); move #[cfg(test)] to a dedicated test file — do NOT split the cohesive production module",
+                        f"{rel} (prod={prod_count}, inline_test={len(inline_test_lines)}, total={len(lines)})",
+                    )
             if CATCHALL_STEM_RE.search(stem):
                 _add("CG-01", "Catch-all filename stem; verify narrow single contract", rel)
             if not is_test:
@@ -287,6 +454,32 @@ def analyze_repo(repo: Path, base: str | None = None) -> dict[str, Any]:
                         f"Multiple OS backends ({', '.join(os_hits)}) in one file; verify 1 backend <-> 1 unit",
                         rel,
                     )
+                parent_dir = Path(rel).parent.as_posix()
+                parent_name = Path(parent_dir).name.lower()
+                if parent_dir not in {".", ""} and parent_name not in UMBRELLA_DIR_NAMES:
+                    siblings = dir_siblings.get(parent_dir, [])
+                    if len(siblings) >= 8 and stem in CONSOLIDATE_STEMS:
+                        _add(
+                            "CG-01",
+                            f"Excessive intra-directory fragmentation ({len(siblings)} sibling files in {parent_dir}); consolidate shallow fragments into cohesive deep modules",
+                            rel,
+                        )
+                    if (
+                        len(siblings) >= 4
+                        and stem not in MICRO_EXEMPT_STEMS
+                        and 0 < len(lines) < 50
+                    ):
+                        _add(
+                            "CG-01",
+                            f"Micro-fragment implementation file ({len(lines)} lines in {len(siblings)}-file dir {parent_dir}); fold into owning module unless strict DAG leaf isolation requires it",
+                            rel,
+                        )
+                if suffix == ".rs":
+                    pub_super_lines = [
+                        idx
+                        for idx, ml in enumerate(masked_lines, 1)
+                        if idx not in inline_test_lines and PUB_SUPER_FIELD_RE.search(ml)
+                    ]
                 has_unbuffered_socket = bool(SOCKET_TYPE_RE.search(prod_masked_text)) and not bool(
                     BUFFERED_IO_RE.search(prod_masked_text)
                 )
@@ -385,6 +578,17 @@ def analyze_repo(repo: Path, base: str | None = None) -> dict[str, Any]:
                 if has_unbuffered_socket and UNBUFFERED_STREAM_IO_RE.search(masked_line):
                     _add("CG-10", "Unbuffered stream read/write on socket path; buffer multi-part frame reads and batch burst completions with one flush before idle", f"{rel}:{lineno}")
 
+                if MULTI_READ_CALL_RE.search(masked_line):
+                    read_call_lines.append(lineno)
+
+                if ALLOW_MANY_ARGS_RE.search(masked_line) or PYLINT_MANY_ARGS_RE.search(line_text):
+                    _add("CG-01", "High-arity function or too_many_arguments suppression (>=8 params); shallow-split smell — encapsulate state in a cohesive struct or keep state machine in one module", f"{rel}:{lineno}")
+                elif FN_DEF_START_RE.match(masked_line) and _count_fn_params(masked_lines, inline_test_lines, lineno) >= 8:
+                    _add("CG-01", "High-arity function or too_many_arguments suppression (>=8 params); shallow-split smell — encapsulate state in a cohesive struct or keep state machine in one module", f"{rel}:{lineno}")
+
+                if suffix == ".rs" and PUB_SUPER_FIELD_RE.search(masked_line):
+                    added_pub_super = True
+
                 if (
                     SHORT_MILLIS_RE.search(masked_line)
                     and _window_matches(masked_lines, inline_test_lines, lineno, TIMEOUT_CALL_RE)
@@ -400,6 +604,25 @@ def analyze_repo(repo: Path, base: str | None = None) -> dict[str, Any]:
 
                 if FIXED_SLEEP_RE.search(masked_line):
                     _add("CG-18", "Fixed sleep call added; avoid sleep-based concurrency sync in favor of deterministic events/virtual clocks", f"{rel}:{lineno}")
+
+        if (
+            is_code
+            and not is_test
+            and len(read_call_lines) >= 2
+            and GENERIC_READ_BOUND_RE.search(prod_masked_text)
+            and not GENERIC_BUFREAD_RE.search(prod_masked_text)
+        ):
+            _add(
+                "CG-10",
+                "Multi-step generic Read parser without BufRead bound; require BufReader/BufRead at transport ingress or parse from buffered slices to avoid multi-syscall framing",
+                f"{rel}:{read_call_lines[0]}",
+            )
+        if suffix == ".rs" and not is_test and added_pub_super and len(pub_super_lines) >= 6:
+            _add(
+                "CG-01",
+                f"Heavy pub(super) field exposure ({len(pub_super_lines)} fields); keep struct fields private inside one cohesive module or expose narrow methods",
+                f"{rel}:{pub_super_lines[0]}",
+            )
 
     if candidate_symbols:
         all_code_files = sorted(

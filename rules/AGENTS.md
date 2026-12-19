@@ -41,7 +41,7 @@ Workspace `AGENTS.md` / `GEMINI.md` overrides **conflicting clauses only**; non-
 ## 4. High-Frequency Diff Locks & Mandatory Gate Receipt (Read Last Before Commit/Done)
 
 Do NOT commit or report completion on non-trivial changes until both checks hold:
-- `IF` code split / ingress / auth touched -> `MUST` enforce `<=800L` total cap, `1 backend <-> 1 file`, `1:1` Extract-and-Retire, parse-at-ingress, and proportional auth (`CG-01`..`CG-03`).
+- `IF` code split / ingress / auth touched -> `MUST` enforce `<=800L` cap (extract inline tests before splitting `<=800L` prod engines; ban `>=8`-arg/`pub(super)` shallow splits), `1 backend <-> 1 file`, `1:1` Extract-and-Retire, parse-at-ingress, and proportional auth (`CG-01`..`CG-03`).
 - `IF` IPC/wire/storage/teardown/queues touched -> `MUST` enforce Tier 1/2/3 compat, **`Stop -> Cancel -> Drain -> Free`**, **generation/epoch fencing**, lossless control vs. counted lossy streams, and typed errors without silent discard (`CG-05`..`CG-09`).
 - `IF` hot paths / timeouts / budgets touched -> `MUST` enforce zero per-frame alloc, buffered read + burst `flush-before-idle`, `O(1)`/bounded-pool `1-to-N` fan-out, `0-Hz` event cancel (no timeout polling), symmetric R/W deadlines, and monotonic clocks (`CG-10`..`CG-13`).
 - `IF` manifests / `#[cfg]` / scripts / tests touched -> `MUST` check minimal dep graph + split-artifact separation, run touched branches/scripts end-to-end, ban `sleep` sync or bare `is_err()`, and assert conservation (`CG-15`..`CG-18`).

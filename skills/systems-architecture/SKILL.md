@@ -29,8 +29,9 @@ Before coding a new subsystem, protocol change, resource redesign, or cross-laye
 
 - **Mechanism vs. domain semantics & independent siblings**: Keep transport/framing/buffer substrates free of upper-layer protocol semantics; peer adapters depend only on narrow core contracts.
 - **Protocol- & workflow-native abstractions**: Model PAL/HAL layers on standard protocols/workflows — never vendor SDK internal callbacks, coincidental unit alignments, or unsafe async thread termination.
-- **Small interfaces & anti-vertex-collapsing (`CG-01`)**:
-  - Keep cohesive contracts (`1 capability <-> 1 unit`) and isolate backends (`1 backend <-> 1 dedicated file` behind a thin facade); reject catch-all `*common*`/`*misc*` files and single-file multi-OS monoliths.
+- **Deep modules, anti-collapsing & anti-fragmentation (`CG-01`)**:
+  - Keep cohesive contracts (`1 capability <-> 1 deep module`, `prod <= 800L`) and isolate backends (`1 backend <-> 1 dedicated file` behind a thin facade); reject catch-all `*common*`/`*misc*` files and single-file multi-OS monoliths.
+  - Extract large inline test suites before splitting `<= 800L` production state machines; ban shallow splits (`>=8`-parameter state-threading helpers, `pub(super)` field sprawl, `<50L` micro-fragments).
   - Keep composition roots declarative and forbid pass-through re-export laundering or global mutable callback hooks.
 - **Sans-I/O deterministic testability seams (`CG-18`)**: Separate protocol/scheduler logic from wall-clock reads and physical I/O behind injectable seams so timeouts, wrap-around, and reordering replay deterministically without `sleep(...)` sync.
 - **Transitive config, ABI & build-matrix hygiene (`CG-03`, `CG-15`, `CG-17`)**: Isolate public headers/structs from forbidden siblings and raw global config macros; assert resolved minimal dependency graphs exclude optional heavy crates and keep minimal entrypoints consistent; compile/check non-default features and cross-target branches (or mark `[Unverified Target Branch]`).

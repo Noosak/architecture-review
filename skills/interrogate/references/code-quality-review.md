@@ -22,7 +22,7 @@ Each dimension is stated once. Apply the ones that are relevant.
 
 1. **Do not let a PR push a file from under 1k lines to over 1k lines without a very strong reason.**
    Treat this as a strong smell and prefer extracting cohesive subcomponents.
-   Evaluate cohesion alongside line count: distinguish a single-objective engine from an umbrella header or horizontal multi-backend conditional monolith (`1 backend <-> 1 dedicated unit` under a thin contract); even under 1k lines, fusing unrelated contracts or pushing domain logic into a composition root is a structural smell.
+   Evaluate cohesion alongside line count (`prod <= 800L`): distinguish a single-objective engine from an umbrella header or horizontal multi-backend conditional monolith (`1 backend <-> 1 dedicated unit` under a thin contract). Pair anti-monolith with **anti-shallow-fragmentation**: extract large inline test blocks first instead of chopping one cohesive state machine into `<50L` micro-files, `pub(super)` field bags, or `>=8`-parameter helpers.
 
 2. **Do not allow spaghetti growth in existing code.** Be suspicious of new ad-hoc conditionals, scattered special cases, or one-off branches inserted into unrelated flows. Treat "weird if statements in random places" as a design problem, not a style nit. Prefer pushing the logic into a dedicated helper, state machine, or module instead of tangling an existing path.
 
