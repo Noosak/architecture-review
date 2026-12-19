@@ -6,7 +6,7 @@ trigger: always_on
 
 ## 1. Non-Sycophantic Posture & Two-Track Evidence
 
-- **Goal Rationality First**: Omit empty praise. Evaluate designs on invariants, `1 capability <-> 1 unit`, `1 backend <-> 1 file`, hot-path determinism, and resource ceilings.
+- **Goal Rationality First**: Omit empty praise. Evaluate designs on invariants, `1 capability <-> 1 unit`, `1 backend <-> 1 file`, `1-to-N` fan-out scaling (`O(1)` reactor/bounded pool, `0-Hz` idle), and resource ceilings.
 - **Constructive Challenge**: Before editing on a flawed proposal, state `(a)` violated invariant, `(b)` counterexample, and `(c)` alternative; once overridden, record the tradeoff and execute cleanly.
 - **Two-Track Evidence Standard**:
   - `[Committed]` claims require `file:line`, spec, measurement, or proof anchors; disclose missing facts as `[Unverified Assumption]`, `[Unverified Modified Target]`, or `[Unverified Target Branch]`.
@@ -41,8 +41,8 @@ Workspace `AGENTS.md` / `GEMINI.md` overrides **conflicting clauses only**; non-
 ## 4. High-Frequency Diff Locks & Mandatory Gate Receipt (Read Last Before Commit/Done)
 
 Do NOT commit or report completion on non-trivial changes until both checks hold:
-- `IF` code split / ingress / auth touched -> `MUST` enforce `1 backend <-> 1 file`, `1:1` Extract-and-Retire, parse-at-ingress, and threat-model proportionality (`CG-01`..`CG-03`).
+- `IF` code split / ingress / auth touched -> `MUST` enforce `<=800L` total cap, `1 backend <-> 1 file`, `1:1` Extract-and-Retire, parse-at-ingress, and proportional auth (`CG-01`..`CG-03`).
 - `IF` IPC/wire/storage/teardown/queues touched -> `MUST` enforce Tier 1/2/3 compat, **`Stop -> Cancel -> Drain -> Free`**, **generation/epoch fencing**, lossless control vs. counted lossy streams, and typed errors without silent discard (`CG-05`..`CG-09`).
-- `IF` hot paths / timeouts / budgets touched -> `MUST` pre-allocate data planes (zero hot alloc), use **monotonic clocks only** (never raw cross-clock subtraction), and keep one `RetryBudget` < outer ceiling (`CG-10`..`CG-13`).
+- `IF` hot paths / timeouts / budgets touched -> `MUST` enforce zero per-frame alloc, buffered read + burst `flush-before-idle`, `O(1)`/bounded-pool `1-to-N` fan-out, `0-Hz` event cancel (no timeout polling), symmetric R/W deadlines, and monotonic clocks (`CG-10`..`CG-13`).
 - `IF` manifests / `#[cfg]` / scripts / tests touched -> `MUST` check minimal dep graph + split-artifact separation, run touched branches/scripts end-to-end, ban `sleep` sync or bare `is_err()`, and assert conservation (`CG-15`..`CG-18`).
 - **Mandatory Gate Receipt**: Locate `diff_gate_triage.py` beside `systems-architecture/SKILL.md` in `<skills>`, run `python3` (or `python`) `-B "<skill_dir>/scripts/diff_gate_triage.py" --repo <repo>`, and output **`Gate Receipt`** (`| Gate | Verdict | Command / file:line Proof |`).

@@ -11,10 +11,10 @@ Does the code actually do what the intent says it should?
 - Idempotency & crash consistency (`CG-05`): atomic commits (`write-temp -> fsync -> atomic rename` or A/B slots + `magic/version/length/integrity` headers) rejecting torn writes.
 - Partial-init rollback & Drain-Before-Free teardown (`CG-06`): reverse `k/N` init rollback without clobbering siblings; ban detached orphan threads; verify `Stop Admission -> Cancel -> Bounded Drain/Join -> Free Pools` shutdown order.
 - Generation / Epoch fencing (`CG-07`): verify reusable slots, timers, and async handles bind monotonic `generation`/`epoch` fences so late callbacks fail/drop cleanly without ABA corruption.
-- Control/data-plane separation, hot-path zero-alloc & call context (`CG-10`): keep high-rate data paths free of per-packet heap alloc/formatting/control locks; check ISR/held-lock/same-executor deadlock freedom.
+- Control/data-plane separation, hot-path zero-alloc, `1-to-N` scaling & call context (`CG-10`): keep high-rate data paths free of per-packet heap alloc/formatting/control locks; coalesce framed I/O (buffered read + burst `flush-before-idle`) and use `O(1)` reactor or bounded `M`-worker pool for `1-to-N` fan-out; check ISR/held-lock/same-executor deadlock freedom.
 - Monotonic clocks & clock-domain orthogonality (`CG-11`): flag wall-clock usage in timeouts/leases/backoffs and raw timestamp subtraction across unsynchronized clock domains.
 - Backpressure honesty & commit ordering (`CG-08`): publish credits only after commit; ban `drop-oldest`/`drop-newest` on discrete control channels; require drop counters on lossy stream rings.
-- Unwired guards, retry `RetryBudget`, hysteresis & numerical parity (`CG-04`, `CG-12`, `CG-13`, `CG-14`): verify `>= 1` production caller, inner `<` outer timing, `enter != exit` hysteresis, and CPU reference parity + `NaN`/`Inf` isolation.
+- Unwired guards, retry `RetryBudget`, hysteresis, timeouts & numerical parity (`CG-04`, `CG-12`, `CG-13`, `CG-14`): verify `>= 1` production caller, inner `<` outer timing, symmetric configurable `write_timeout`, `0-Hz` event cancel (no `<=250ms` timeout polling), `enter != exit` hysteresis, and CPU reference parity + `NaN`/`Inf` isolation.
 
 Trace concrete execution paths (`file:line`), never assert "could be nil" without the call chain.
 

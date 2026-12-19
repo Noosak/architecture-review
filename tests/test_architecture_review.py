@@ -240,6 +240,103 @@ class ArchitectureReviewSelfTest(unittest.TestCase):
                 text=True,
             )
             self.assertIn("Mandatory Gate Receipt", proc_human.stdout)
+            self.assertIn("Pass Criteria (all triggered gates MUST satisfy before PASS):", proc_human.stdout)
+
+    def test_diff_gate_triage_strips_inline_cfg_test_and_string_literals(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            for cmd in (
+                ["git", "-C", str(repo), "init"],
+                ["git", "-C", str(repo), "config", "user.name", "Test User"],
+                ["git", "-C", str(repo), "config", "user.email", "test@example.invalid"],
+            ):
+                subprocess.run(cmd, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+
+            (repo / "src").mkdir()
+            (repo / "tools").mkdir()
+            cfg_lit = "#[" + 'cfg(feature = "x")]'
+            (repo / "tools" / "lexer.py").write_text(
+                f'DOC = """{cfg_lit}"""\nPATTERN = "{cfg_lit}"\n',
+                encoding="utf-8",
+            )
+            unwrap_call = "x." + "unwrap()"
+            prod_lines = [f"pub fn f_{idx}() {{}}" for idx in range(320)]
+            prod_lines.append("#[cfg(any(test, feature = \"sim\"))]")
+            prod_lines.append(f"pub fn disjunctive(x: Option<u8>) -> u8 {{ {unwrap_call} }}")
+            test_lines = ["#[cfg(test)]", "mod tests {"]
+            test_lines.extend([f"    #[test] fn t_{idx}() {{ let x = Some(1); let _v = {unwrap_call}; }}" for idx in range(500)])
+            test_lines.append("}")
+            (repo / "src" / "engine.rs").write_text("\n".join([*prod_lines, *test_lines]) + "\n", encoding="utf-8")
+
+            proc = subprocess.run(
+                [sys.executable, "-B", str(CANONICAL_TRIAGE_PY), "--repo", str(repo), "--json"],
+                check=True,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+            )
+            gates = json.loads(proc.stdout)["triggered_gates"]
+            self.assertIn("CG-01", gates)
+            cg01_ev = " ".join(i["evidence"] for i in gates["CG-01"])
+            self.assertIn("total=", cg01_ev)
+            self.assertIn("prod=", cg01_ev)
+            self.assertIn("inline_test=", cg01_ev)
+
+            # Python docstring/string literals must not trigger CG-03.
+            cg03_ev = " ".join(i["evidence"] for i in gates.get("CG-03", []))
+            self.assertNotIn("tools/lexer.py", cg03_ev)
+
+            # Inline #[cfg(test)] unwraps must be excluded; disjunctive any(test, feature) must trigger CG-09.
+            cg09_ev = [i["evidence"] for i in gates.get("CG-09", [])]
+            self.assertEqual(len(cg09_ev), 1, f"expected only disjunctive prod unwrap, got {cg09_ev}")
+            self.assertTrue(cg09_ev[0].startswith("src/engine.rs:322"))
+
+    def test_diff_gate_triage_detects_cg10_and_cg13_scaling_io_and_timeout_hazards(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            for cmd in (
+                ["git", "-C", str(repo), "init"],
+                ["git", "-C", str(repo), "config", "user.name", "Test User"],
+                ["git", "-C", str(repo), "config", "user.email", "test@example.invalid"],
+            ):
+                subprocess.run(cmd, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+
+            (repo / "src").mkdir()
+            (repo / "src" / "mux_node.rs").write_text(
+                "\n".join(
+                    [
+                        "use std::net::TcpStream;",
+                        "use std::io::{Read, Write};",
+                        "use std::time::Duration;",
+                        "pub fn run(mut stream: TcpStream, rx_timeout: Duration, payload_len: usize) {",
+                        "    let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));",
+                        "    let clamped = rx_timeout.min(Duration::from_millis(100));",
+                        "    let _ = stream.set_read_timeout(Some(clamped));",
+                        "    let _buf = vec![0u8; payload_len];",
+                        "    let mut hdr = [0u8; 8];",
+                        "    let _ = stream.read_exact(&mut hdr);",
+                        "    let _ = stream.write_all(&hdr);",
+                        "    let _h = std::thread::Builder::new().spawn(|| {});",
+                        "}",
+                    ]
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            proc = subprocess.run(
+                [sys.executable, "-B", str(CANONICAL_TRIAGE_PY), "--repo", str(repo)],
+                check=True,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+            )
+            out = proc.stdout
+            self.assertIn("[CG-10] Thread spawn in production path", out)
+            self.assertIn("[CG-10] Dynamic buffer allocation in production path", out)
+            self.assertIn("[CG-10] Unbuffered stream read/write on socket path", out)
+            self.assertIn("[CG-13] Short-timeout wakeup (<=250ms)", out)
+            self.assertIn("[CG-13] Asymmetric or hardcoded write_timeout vs read_timeout", out)
+            self.assertIn("Pass Criteria (all triggered gates MUST satisfy before PASS):", out)
 
 
 if __name__ == "__main__":

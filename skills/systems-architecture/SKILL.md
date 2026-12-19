@@ -19,7 +19,7 @@ Design from first principles for boundary purity, deterministic execution, and p
 ## 2. Pre-Code Verification Gate (`Abstract -> Prove -> Measure -> Implement`)
 
 Before coding a new subsystem, protocol change, resource redesign, or cross-layer refactor:
-1. **Abstract design & budgets**: Specify throughput/latency/memory limits, canonical data shapes, ownership/epoch lifecycles, trust boundaries, and invariants.
+1. **Abstract design & budgets**: Specify throughput/latency/memory limits, `1-to-N` entity scaling budget (`Reactor(M)`/bounded-pool worker ceiling, OS handle reuse, `0-Hz` idle wakeup rate, and per-frame alloc/syscall budget), canonical data shapes, ownership/epoch lifecycles, trust boundaries, and invariants.
 2. **Pre-split contract freeze**: Freeze shared lower-level interfaces (`1:1` owner per resource/state, profile visibility) before spawning parallel workstreams.
 3. **Formal boundary pre-verification**: Verify layer DAG (`L0..LN`, `A ⊥ B`), Z3 bit-vector/bounds across all negotiated runtime granularities, and TLA+ concurrency (including epoch fencing and teardown drain ordering).
 4. **Empirical check before expansion**: Run a minimal controlled experiment (`benchmark-checklist`) on quantitative forks first, identifying the true limiter and boundary regimes tested.
@@ -38,12 +38,12 @@ Before coding a new subsystem, protocol change, resource redesign, or cross-laye
 
 ## 4. Concurrency, Data Planes, Timebases & Lifecycle Safety
 
-- **Control-plane vs. data-plane decoupling & hot-path determinism (`CG-10`)**: Pre-allocate fixed pools/rings at init; keep high-rate/real-time paths free of per-packet heap allocations, string formatting, shared control locks, and unbounded `O(N)` scans.
+- **Control-plane vs. data-plane decoupling & hot-path determinism (`CG-10`)**: Pre-allocate fixed pools/rings at init; keep high-rate/real-time paths free of per-packet heap allocations, string formatting, shared control locks, and unbounded `O(N)` scans. Coalesce framed I/O via buffered multi-part reads and burst write batching (`flush-before-idle`); scale `1-to-N` entities with an `O(1)` reactor or bounded `M`-worker pool + cached OS handles instead of unbounded thread-per-entity spawning.
 - **Single-owner handoffs, call context & bounded backpressure (`CG-08`, `CG-10`)**: Prefer single-owner state and bounded handoffs; keep ISR/lock-held callers non-blocking and block-free on shared serial executors. Ban lossy overwrite (`drop-oldest`/`drop-newest`) on discrete control channels; lossy stream rings MUST increment explicit discontinuity/drop counters.
 - **Monotonic clock & clock-domain orthogonality (`CG-11`)**: Use local monotonic clocks (`CLOCK_MONOTONIC` / `Instant`) for every timeout, lease, backoff, watchdog, and elapsed measurement — never wall-clock time; never subtract raw timestamps across unsynchronized clock domains or couple transport propagation delay into internal timebases.
 - **Generation / Epoch fencing (`CG-07`)**: Pair every reusable slot, async handle, timer, or reconnectable session ID with a monotonic `generation`/`epoch` counter; check epoch on return/completion so delayed or stale completions fail/drop cleanly without ABA corruption.
 - **Partial-init reverse rollback & Drain-Before-Free teardown (`CG-06`)**: Unwind failed step `k/N` initialization (`1..k-1`) in reverse without clobbering siblings. Ban detached orphan threads/tasks; shut down strictly as **`Stop Admission -> Signal/Cancel -> Bounded Drain/Join -> Free Underlying Pools/Handles`**.
-- **Single retry owner, adaptive hysteresis & monotonic budgets (`CG-12`, `CG-13`)**: Keep one `RetryBudget` owner per causal chain, `enter != exit` hysteresis on mode switches, inner blocking waits strictly shorter than enclosing ceilings, and slow work offloaded to cancellable async tasks.
+- **Single retry owner, adaptive hysteresis & monotonic budgets (`CG-12`, `CG-13`)**: Keep one `RetryBudget` owner per causal chain, `enter != exit` hysteresis on mode switches, inner blocking waits strictly shorter than enclosing ceilings, symmetric configurable `write_timeout` alongside `read_timeout`, `0-Hz` event-driven cancellation (no `<=250ms` timeout-polling loops), and slow work offloaded to cancellable async tasks.
 
 ## 5. Wire Formats and Clean Evolution (3-Tier Taxonomy, `CG-05`)
 

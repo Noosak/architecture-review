@@ -2,9 +2,8 @@
 """Zero-dependency Git diff auto-triage tool for CG-01..CG-18 completion gates.
 
 Scans working-tree, staged, untracked, or `--base <rev>` changes in a Git repo
-and maps concrete diff signals (`file:line`) to triggered Completion Gate IDs
-plus a ready-to-fill Gate Receipt table so fast execution models never miss
-diff-bound verification obligations.
+and maps concrete diff signals (`file:line`) to triggered Completion Gate IDs,
+binary pass criteria, and a ready-to-fill Gate Receipt table.
 
 Usage:
     python diff_gate_triage.py --repo . [--base HEAD] [--json] [--fail-on-triggers]
@@ -20,6 +19,12 @@ import sys
 from collections import defaultdict
 from pathlib import Path
 from typing import Any
+
+_SCRIPT_DIR = str(Path(__file__).resolve().parent)
+if _SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPT_DIR)
+
+from _code_masker import classify_and_mask_lines, is_test_path  # noqa: E402
 
 CODE_EXTENSIONS = {
     ".rs", ".c", ".cc", ".cpp", ".cxx", ".h", ".hpp", ".py", ".go",
@@ -57,7 +62,51 @@ WALL_CLOCK_RE = re.compile(
 FIXED_SLEEP_RE = re.compile(
     r"\b(?:thread::s[l]eep|tokio::time::s[l]eep|time\.s[l]eep|u[s]leep|nanos[l]eep|vTask[D]elay)\s*\("
 )
+THREAD_SPAWN_RE = re.compile(
+    r"\b(?:thread::spawn|thread::Builder::new|pthread_create|CreateThread|threading\.Thread)\b"
+)
+DYNAMIC_ALLOC_RE = re.compile(
+    r"(?:\bvec!\s*\[[^;\]]+;\s*(?![0-9_]+\s*\])[^;\]]+\]|\bVec::with_capacity\s*\(|\bbytearray\s*\(\s*(?![0-9_]+\s*\)))"
+)
+SOCKET_TYPE_RE = re.compile(r"\b(?:TcpStream|UnixStream|Socket)\b")
+BUFFERED_IO_RE = re.compile(r"\b(?:BufReader|BufWriter|AsyncRead|AsyncWrite|IoBuf)\b")
+UNBUFFERED_STREAM_IO_RE = re.compile(
+    r"(?:\.read_exact\s*\(|\.write_all\s*\(|\.write_vectored\s*\(|\brecv\s*\(|\bsend\s*\()"
+)
+TIMEOUT_CALL_RE = re.compile(
+    r"\b(?:set_read_timeout|set_write_timeout|recv_timeout|wait_timeout|WSAPoll|epoll_wait|poll)\s*\("
+)
+SHORT_MILLIS_RE = re.compile(r"\bfrom_millis\s*\(\s*([1-9]\d?|1\d\d|2[0-4]\d|250)\s*\)")
+READ_TIMEOUT_API_RE = re.compile(r"\b(?:set_read_timeout|SO_RCVTIMEO)\b")
+WRITE_TIMEOUT_API_RE = re.compile(r"\b(?:set_write_timeout|SO_SNDTIMEO)\b")
+HARDCODED_WRITE_TIMEOUT_RE = re.compile(
+    r"\b(?:set_write_timeout|SO_SNDTIMEO)\b[^\n;]*?(?:Duration::from_secs\s*\(\s*\d+\s*\)|DEFAULT_[A-Z0-9_]*TIMEOUT)"
+)
+HARDCODED_READ_TIMEOUT_RE = re.compile(
+    r"\b(?:set_read_timeout|SO_RCVTIMEO)\b[^\n;]*?(?:Duration::from_secs\s*\(\s*\d+\s*\)|DEFAULT_[A-Z0-9_]*TIMEOUT)"
+)
 HUNK_HDR_RE = re.compile(r"^@@\s+-\d+(?:,\d+)?\s+\+(\d+)(?:,\d+)?\s+@@")
+
+GATE_PASS_CRITERIA: dict[str, str] = {
+    "CG-01": "Total file lines <= 800 (no inline-test excuse), 1 backend <-> 1 file, narrow stem",
+    "CG-02": "Delete duplicate copies (1:1 Extract-and-Retire) or lock mirrors with compile-time assert",
+    "CG-03": "Parse untrusted inputs once at ingress; isolate cfg/ABI boundaries; proportional auth",
+    "CG-04": "Forward defaulted wrapper methods; exhaustive match; >= 1 prod caller per guard",
+    "CG-05": "Tier 1 delete shims; Tier 2 version/capability fail-closed; Tier 3 atomic header+CRC",
+    "CG-06": "Reverse k/N init rollback; no orphan threads; Stop -> Cancel -> Drain/Join -> Free",
+    "CG-07": "Monotonic generation/epoch fence on reusable slots/handles; drop stale callbacks",
+    "CG-08": "No drop on control channels; drop counters on lossy rings; atomic boundary counters",
+    "CG-09": "Preserve typed error classes; no bare unwrap/panic/let _ = discard in prod",
+    "CG-10": "0 per-frame alloc (pool/scratch); buffered read + flush-before-idle; O(1)/bounded pool for 1-to-N",
+    "CG-11": "Local monotonic clocks only for timeouts/leases/elapsed; no cross-clock subtraction",
+    "CG-12": "Single RetryBudget owner per causal chain; enter != exit adaptive hysteresis",
+    "CG-13": "inner < outer timeout; symmetric configurable write_timeout; 0-Hz event cancel (no <=250ms polling)",
+    "CG-14": "CPU reference parity + NaN/Inf/subnormal isolation; bounded per-byte parser work",
+    "CG-15": "Minimal dep graph excludes heavy/optional crates; minimal help matches behavior",
+    "CG-16": "Split deliverables are distinct files (no hardlink/alias), stripped of debug symbols",
+    "CG-17": "Run touched conditional/cross-target branches & build/audit scripts end-to-end",
+    "CG-18": "Sans-I/O injectable time/IO; no sleep sync or bare is_err(); conservation + synced anchors",
+}
 
 
 def _run_git(repo: Path, args: list[str]) -> subprocess.CompletedProcess[str]:
@@ -151,17 +200,20 @@ def _collect_changed_paths_and_added_lines(
     return changed_files, added_by_file
 
 
-def _is_test_path(rel: str) -> bool:
-    low_parts = [p.lower() for p in Path(rel).parts]
-    stem = Path(rel).stem.lower()
-    return (
-        "tests" in low_parts
-        or "test" in low_parts
-        or "examples" in low_parts
-        or stem.startswith("test_")
-        or stem.endswith("_test")
-        or stem.endswith("_tests")
-    )
+def _window_matches(
+    masked_lines: list[str],
+    inline_test_lines: set[int],
+    lineno: int,
+    pattern: re.Pattern[str],
+) -> bool:
+    lo = max(1, lineno - 4)
+    hi = min(len(masked_lines), lineno + 3)
+    for ln in range(lo, hi + 1):
+        if ln in inline_test_lines:
+            continue
+        if pattern.search(masked_lines[ln - 1]):
+            return True
+    return False
 
 
 def analyze_repo(repo: Path, base: str | None = None) -> dict[str, Any]:
@@ -178,6 +230,17 @@ def analyze_repo(repo: Path, base: str | None = None) -> dict[str, Any]:
             gates[gate_id].append(item)
 
     candidate_symbols: list[tuple[str, str, int]] = []
+    file_cache: dict[str, tuple[list[str], set[int]]] = {}
+
+    def _get_masked(rel_path: str) -> tuple[list[str], set[int]]:
+        if rel_path not in file_cache:
+            try:
+                raw_lines = (repo / rel_path).read_text(encoding="utf-8", errors="replace").splitlines()
+            except OSError:
+                file_cache[rel_path] = ([], set())
+            else:
+                file_cache[rel_path] = classify_and_mask_lines(rel_path, raw_lines)
+        return file_cache[rel_path]
 
     for rel in sorted(changed_files):
         p = repo / rel
@@ -187,26 +250,78 @@ def analyze_repo(repo: Path, base: str | None = None) -> dict[str, Any]:
         stem = p.stem
         suffix = p.suffix.lower()
         is_code = suffix in CODE_EXTENSIONS
-        is_test = _is_test_path(rel)
+        is_test = is_test_path(rel)
+
+        masked_lines: list[str] = []
+        inline_test_lines: set[int] = set()
+        prod_masked_text = ""
+        has_unbuffered_socket = False
 
         if is_code:
             try:
-                text = p.read_text(encoding="utf-8", errors="replace")
+                raw_text = p.read_text(encoding="utf-8", errors="replace")
             except OSError:
-                text = ""
-            lines = text.splitlines()
+                raw_text = ""
+            lines = raw_text.splitlines()
+            masked_lines, inline_test_lines = classify_and_mask_lines(rel, lines)
+            file_cache[rel] = (masked_lines, inline_test_lines)
+            prod_masked_lines = [
+                ml for idx, ml in enumerate(masked_lines, 1) if idx not in inline_test_lines
+            ]
+            prod_masked_text = "\n".join(prod_masked_lines)
+
             if not is_test and len(lines) > 800:
-                _add("CG-01", "Code file exceeds 800 lines; verify single-objective cohesion", f"{rel} ({len(lines)} lines)")
+                prod_count = len(lines) - len(inline_test_lines)
+                _add(
+                    "CG-01",
+                    "Code file exceeds 800-line hard cap; split cohesive submodules or extract inline tests so total <= 800",
+                    f"{rel} (total={len(lines)}, prod={prod_count}, inline_test={len(inline_test_lines)})",
+                )
             if CATCHALL_STEM_RE.search(stem):
                 _add("CG-01", "Catch-all filename stem; verify narrow single contract", rel)
             if not is_test:
-                os_hits = [os_name for os_name, pat in MULTI_OS_PATTERNS.items() if pat.search(text)]
+                os_hits = [os_name for os_name, pat in MULTI_OS_PATTERNS.items() if pat.search(raw_text)]
                 if len(os_hits) >= 2:
                     _add(
                         "CG-01",
                         f"Multiple OS backends ({', '.join(os_hits)}) in one file; verify 1 backend <-> 1 unit",
                         rel,
                     )
+                has_unbuffered_socket = bool(SOCKET_TYPE_RE.search(prod_masked_text)) and not bool(
+                    BUFFERED_IO_RE.search(prod_masked_text)
+                )
+
+                # Read/write timeout symmetry check across production code.
+                first_read_ln = next(
+                    (idx for idx, ml in enumerate(masked_lines, 1) if idx not in inline_test_lines and READ_TIMEOUT_API_RE.search(ml)),
+                    None,
+                )
+                if first_read_ln is not None:
+                    first_write_ln = next(
+                        (idx for idx, ml in enumerate(masked_lines, 1) if idx not in inline_test_lines and WRITE_TIMEOUT_API_RE.search(ml)),
+                        None,
+                    )
+                    if first_write_ln is None:
+                        _add(
+                            "CG-13",
+                            "Asymmetric or hardcoded write_timeout vs read_timeout; expose symmetric configurable write_timeout alongside read_timeout",
+                            f"{rel}:{first_read_ln}",
+                        )
+                    else:
+                        hardcoded_w = next(
+                            (idx for idx, ml in enumerate(masked_lines, 1) if idx not in inline_test_lines and HARDCODED_WRITE_TIMEOUT_RE.search(ml)),
+                            None,
+                        )
+                        hardcoded_r = any(
+                            idx not in inline_test_lines and HARDCODED_READ_TIMEOUT_RE.search(ml)
+                            for idx, ml in enumerate(masked_lines, 1)
+                        )
+                        if hardcoded_w is not None and not hardcoded_r:
+                            _add(
+                                "CG-13",
+                                "Asymmetric or hardcoded write_timeout vs read_timeout; expose symmetric configurable write_timeout alongside read_timeout",
+                                f"{rel}:{hardcoded_w}",
+                            )
 
         if name in MANIFEST_NAMES or name.startswith("Kconfig"):
             _add("CG-15", "Build/package manifest edited; verify minimal dependency graph exclusion & minimal help", rel)
@@ -231,34 +346,59 @@ def analyze_repo(repo: Path, base: str | None = None) -> dict[str, Any]:
                 _add("CG-18", "Formal spec or workspace layout edited; sync doc counts and source anchors", rel)
 
         for lineno, line_text in added_by_file.get(rel, []):
-            stripped = line_text.strip()
-            if is_code or is_build_script:
-                m_cond = CONDITIONAL_GUARD_RE.search(line_text)
+            in_inline_test = is_code and (lineno in inline_test_lines)
+            masked_line = (
+                masked_lines[lineno - 1]
+                if is_code and 1 <= lineno <= len(masked_lines)
+                else line_text
+            )
+            stripped = masked_line.strip()
+
+            if (is_code or is_build_script) and not in_inline_test:
+                m_cond = CONDITIONAL_GUARD_RE.search(masked_line)
                 if m_cond and not PURE_TEST_CFG_RE.match(stripped):
                     _add("CG-03", "Conditional compilation / feature guard added or modified; check ABI/interface isolation", f"{rel}:{lineno}")
                     _add("CG-17", f"Run conditionally-guarded build/feature branch (`{m_cond.group(1).strip()}`)", f"{rel}:{lineno}")
 
-            if is_code and not is_test:
-                m_def = DEF_SYMBOL_RE.match(line_text)
+            if is_code and not is_test and not in_inline_test:
+                m_def = DEF_SYMBOL_RE.match(masked_line)
                 if m_def:
                     sym = m_def.group(1)
                     if len(sym) >= 6 and not sym.startswith("test_") and sym.lower() not in BOILERPLATE_SYMBOLS:
                         candidate_symbols.append((sym, rel, lineno))
 
-                if UNSAFE_PANIC_RE.search(line_text):
+                if UNSAFE_PANIC_RE.search(masked_line):
                     _add("CG-09", "New unwrap() or panic call in non-test code; verify error taxonomy & bounds", f"{rel}:{lineno}")
 
-                if SILENT_SWALLOW_RE.search(line_text):
+                if SILENT_SWALLOW_RE.search(masked_line):
                     _add("CG-09", "Silent result/exception discard added; preserve error taxonomy or increment explicit drop counter", f"{rel}:{lineno}")
 
-            if is_code:
-                if WALL_CLOCK_RE.search(line_text):
+                if WALL_CLOCK_RE.search(masked_line):
                     _add("CG-11", "Wall-clock API added; confirm timeouts/leases/elapsed durations use a monotonic clock", f"{rel}:{lineno}")
 
-                if BARED_ERR_ASSERT_RE.search(line_text):
+                if THREAD_SPAWN_RE.search(masked_line):
+                    _add("CG-10", "Thread spawn in production path; verify O(1) reactor or bounded M-worker pool under 1-to-N scaling (ban 1-thread-per-entity)", f"{rel}:{lineno}")
+
+                if DYNAMIC_ALLOC_RE.search(masked_line):
+                    _add("CG-10", "Dynamic buffer allocation in production path; verify bounded pool/scratch reuse on steady-state hot path (0 per-frame heap alloc)", f"{rel}:{lineno}")
+
+                if has_unbuffered_socket and UNBUFFERED_STREAM_IO_RE.search(masked_line):
+                    _add("CG-10", "Unbuffered stream read/write on socket path; buffer multi-part frame reads and batch burst completions with one flush before idle", f"{rel}:{lineno}")
+
+                if (
+                    SHORT_MILLIS_RE.search(masked_line)
+                    and _window_matches(masked_lines, inline_test_lines, lineno, TIMEOUT_CALL_RE)
+                ) or (
+                    TIMEOUT_CALL_RE.search(masked_line)
+                    and _window_matches(masked_lines, inline_test_lines, lineno, SHORT_MILLIS_RE)
+                ):
+                    _add("CG-13", "Short-timeout wakeup (<=250ms) in production path; ban periodic timeout-polling for stop/cancel flags (use 0-Hz event cancel) & prove inner < outer ceiling", f"{rel}:{lineno}")
+
+            if is_code:
+                if BARED_ERR_ASSERT_RE.search(masked_line):
                     _add("CG-18", "Bare is_err()/Exception assert added; assert exact error variant/code", f"{rel}:{lineno}")
 
-                if FIXED_SLEEP_RE.search(line_text):
+                if FIXED_SLEEP_RE.search(masked_line):
                     _add("CG-18", "Fixed sleep call added; avoid sleep-based concurrency sync in favor of deterministic events/virtual clocks", f"{rel}:{lineno}")
 
     if candidate_symbols:
@@ -267,7 +407,7 @@ def analyze_repo(repo: Path, base: str | None = None) -> dict[str, Any]:
                 rel
                 for rel in [*tracked_files, *changed_files]
                 if Path(rel).suffix.lower() in CODE_EXTENSIONS
-                and not _is_test_path(rel)
+                and not is_test_path(rel)
                 and (repo / rel).is_file()
             }
         )
@@ -279,11 +419,10 @@ def analyze_repo(repo: Path, base: str | None = None) -> dict[str, Any]:
         }
         sym_locs: dict[str, list[str]] = defaultdict(list)
         for rel in all_code_files:
-            try:
-                content = (repo / rel).read_text(encoding="utf-8", errors="replace")
-            except OSError:
-                continue
-            for idx, text_line in enumerate(content.splitlines(), 1):
+            m_lines, t_lines = _get_masked(rel)
+            for idx, text_line in enumerate(m_lines, 1):
+                if idx in t_lines:
+                    continue
                 for sym, pat in sym_regexes.items():
                     if pat.search(text_line):
                         sym_locs[sym].append(f"{rel}:{idx}")
@@ -322,6 +461,12 @@ def format_human_report(report: dict[str, Any]) -> str:
     for gid, hits in gates.items():
         for h in hits:
             lines.append(f"  - [{gid}] {h['reason']} ({h['evidence']})")
+
+    lines.append("")
+    lines.append("Pass Criteria (all triggered gates MUST satisfy before PASS):")
+    for gid in gates:
+        if gid in GATE_PASS_CRITERIA:
+            lines.append(f"  - [{gid}] {GATE_PASS_CRITERIA[gid]}")
 
     lines.append("")
     lines.append("Mandatory Gate Receipt (fill Proof & Verdict before commit/done):")
