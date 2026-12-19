@@ -541,6 +541,46 @@ class ArchitectureReviewSelfTest(unittest.TestCase):
             self.assertTrue(any("tests/test_eng.c:3" in h["evidence"] and "NDEBUG" in h["reason"] for h in cg18), cg18)
             self.assertFalse(any("tests/test_eng.c:4" in h["evidence"] for h in cg18), f"sizeof inside assert is pure: {cg18}")
 
+            # Verify C CG-02 skips types/inline/prototypes, catches true dup definitions,
+            # and CG-18 flags side-effecting assert() even with #undef NDEBUG present.
+            (repo / "src" / "types.h").write_text(
+                "\n".join(
+                    [
+                        "static inline uint8_t foo_bar(void) { return 0; }",
+                        "static uint8_t buf_arr[8];",
+                        "int helper_dup_fn(int x);",
+                    ]
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            (repo / "src" / "dup_a.c").write_text(
+                "int helper_dup_fn(int x) { return x; }\nstatic uint8_t buf_arr[8];\n",
+                encoding="utf-8",
+            )
+            (repo / "src" / "dup_b.c").write_text(
+                "int helper_dup_fn(int x) { return x + 1; }\n",
+                encoding="utf-8",
+            )
+            (repo / "tests" / "test_undef.c").write_text(
+                "#undef NDEBUG\n#include <assert.h>\nint main(void) {\n    assert(run_step() == 0);\n    return 0;\n}\n",
+                encoding="utf-8",
+            )
+            proc_c = subprocess.run(
+                [sys.executable, "-B", str(CANONICAL_TRIAGE_PY), "--repo", str(repo), "--all-files", "--json"],
+                check=True,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+            )
+            gates_c = json.loads(proc_c.stdout)["triggered_gates"]
+            cg02_c = gates_c.get("CG-02", [])
+            self.assertTrue(any("helper_dup_fn" in h["reason"] and "dup_a.c" in h["evidence"] and "dup_b.c" in h["evidence"] for h in cg02_c), cg02_c)
+            self.assertFalse(any("uint8_t" in h["reason"] or "inline" in h["reason"] or "buf_arr" in h["reason"] for h in cg02_c), cg02_c)
+            self.assertFalse(any("types.h" in h["evidence"] and "helper_dup_fn" in h["reason"] for h in cg02_c), cg02_c)
+            cg18_c = gates_c.get("CG-18", [])
+            self.assertTrue(any("tests/test_undef.c:4" in h["evidence"] and "NDEBUG" in h["reason"] for h in cg18_c), cg18_c)
+
 
 if __name__ == "__main__":
     unittest.main()

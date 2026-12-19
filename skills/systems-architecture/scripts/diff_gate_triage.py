@@ -34,7 +34,7 @@ from _code_masker import (  # noqa: E402
     assert_has_side_effect_call,
     classify_and_mask_lines,
     count_callable_params,
-    has_undef_ndebug_before_assert,
+    extract_c_def_symbol,
     is_test_path,
 )
 
@@ -299,7 +299,6 @@ def analyze_repo(
         read_call_lines: list[int] = []
         added_pub_super = False
         pub_super_lines: list[int] = []
-        lacks_undef_ndebug = False
 
         if is_code:
             try:
@@ -308,9 +307,6 @@ def analyze_repo(
                 raw_text = ""
             lines = raw_text.splitlines()
             masked_lines, inline_test_lines = classify_and_mask_lines(rel, lines)
-            lacks_undef_ndebug = (
-                is_test and suffix in C_SOURCE_EXTENSIONS and not has_undef_ndebug_before_assert(lines)
-            )
             file_cache[rel] = (masked_lines, inline_test_lines)
             prod_masked_lines = [
                 ml for idx, ml in enumerate(masked_lines, 1) if idx not in inline_test_lines
@@ -442,11 +438,13 @@ def analyze_repo(
                     _add("CG-17", f"Run conditionally-guarded build/feature branch (`{m_cond.group(1).strip()}`)", f"{rel}:{lineno}")
 
             if is_code and not is_test and not in_inline_test:
-                m_def = DEF_SYMBOL_RE.match(masked_line)
-                if m_def:
-                    sym = m_def.group(1)
-                    if len(sym) >= 6 and not sym.startswith("test_") and sym.lower() not in BOILERPLATE_SYMBOLS:
-                        candidate_symbols.append((sym, rel, lineno))
+                if suffix in C_SOURCE_EXTENSIONS:
+                    sym = extract_c_def_symbol(masked_lines, inline_test_lines, lineno)
+                else:
+                    m_def = DEF_SYMBOL_RE.match(masked_line)
+                    sym = m_def.group(1) if m_def else None
+                if sym and len(sym) >= 6 and not sym.startswith("test_") and sym.lower() not in BOILERPLATE_SYMBOLS:
+                    candidate_symbols.append((sym, rel, lineno))
 
                 if UNSAFE_PANIC_RE.search(masked_line):
                     _add("CG-09", "New unwrap() or panic call in non-test code; verify error taxonomy & bounds", f"{rel}:{lineno}")
@@ -503,8 +501,8 @@ def analyze_repo(
                 if FIXED_SLEEP_RE.search(masked_line):
                     _add("CG-18", "Fixed sleep call added; avoid sleep-based concurrency sync in favor of deterministic events/virtual clocks", f"{rel}:{lineno}")
 
-                if lacks_undef_ndebug and assert_has_side_effect_call(masked_line):
-                    _add("CG-18", "Side-effecting call inside C assert() without #undef NDEBUG; evaluate into local variable first", f"{rel}:{lineno}")
+                if suffix in C_SOURCE_EXTENSIONS and assert_has_side_effect_call(masked_line):
+                    _add("CG-18", "Side-effecting call inside C assert() (fragile under NDEBUG/macros); evaluate into local variable first", f"{rel}:{lineno}")
 
         if (
             is_code
@@ -535,6 +533,7 @@ def analyze_repo(
                 and (repo / rel).is_file()
             }
         )
+        candidate_names = {sym for sym, _rel, _line in candidate_symbols}
         sym_regexes = {
             sym: re.compile(
                 rf"\b(?:fn|struct|enum|trait|const|static|def|class)\s+{re.escape(sym)}\b"
@@ -544,13 +543,19 @@ def analyze_repo(
         sym_locs: dict[str, list[str]] = defaultdict(list)
         for rel in all_code_files:
             m_lines, t_lines = _get_masked(rel)
+            is_c_file = Path(rel).suffix.lower() in C_SOURCE_EXTENSIONS
             for idx, text_line in enumerate(m_lines, 1):
                 if idx in t_lines:
                     continue
-                for sym, pat in sym_regexes.items():
-                    if pat.search(text_line):
-                        sym_locs[sym].append(f"{rel}:{idx}")
-                        break
+                if is_c_file:
+                    c_sym = extract_c_def_symbol(m_lines, t_lines, idx)
+                    if c_sym and c_sym in candidate_names:
+                        sym_locs[c_sym].append(f"{rel}:{idx}")
+                else:
+                    for sym, pat in sym_regexes.items():
+                        if pat.search(text_line):
+                            sym_locs[sym].append(f"{rel}:{idx}")
+                            break
 
         for sym, def_rel, def_line in candidate_symbols:
             others = [loc for loc in sym_locs[sym] if not loc.startswith(f"{def_rel}:")]

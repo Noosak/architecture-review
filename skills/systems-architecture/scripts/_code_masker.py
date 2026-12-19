@@ -367,6 +367,7 @@ C_FN_CANDIDATE_RE = re.compile(
     r"^(?:(?:static|inline|extern|const|volatile|virtual|constexpr)\s+)*"
     r"[A-Za-z_][A-Za-z0-9_\s\*&<>:]*?\b([A-Za-z_][A-Za-z0-9_]*)\s*\("
 )
+C_TAG_DEF_RE = re.compile(r"^\s*(?:typedef\s+)?(?:struct|enum)\s+([A-Za-z_][A-Za-z0-9_]*)\s*\{")
 C_CTRL_KEYWORDS = {
     "if", "for", "while", "switch", "return", "sizeof", "alignof",
     "_Static_assert", "static_assert", "typeof", "catch", "else", "do",
@@ -581,6 +582,47 @@ def _count_c_def_params(masked_lines: list[str], inline_test_lines: set[int], st
     if not raw_params or raw_params == "void":
         return 0
     return sum(1 for p in _split_top_level_params(raw_params) if p and p != "void")
+
+
+def extract_c_def_symbol(
+    masked_lines: list[str],
+    inline_test_lines: set[int],
+    start_lineno: int,
+) -> str | None:
+    """Extract a C/C++ struct/enum tag or callable definition name (skips prototypes)."""
+    if start_lineno < 1 or start_lineno > len(masked_lines) or start_lineno in inline_test_lines:
+        return None
+    first = masked_lines[start_lineno - 1]
+    m_tag = C_TAG_DEF_RE.match(first)
+    if m_tag:
+        return m_tag.group(1)
+    if not first or first[0].isspace() or first.lstrip().startswith("#"):
+        return None
+    m = C_FN_CANDIDATE_RE.match(first)
+    if not m or m.group(1) in C_CTRL_KEYWORDS or "=" in first[: m.end()]:
+        return None
+    sig = " ".join(
+        masked_lines[ln - 1]
+        for ln in range(start_lineno, min(len(masked_lines), start_lineno + 20) + 1)
+        if ln not in inline_test_lines
+    )
+    open_pos = m.end() - 1
+    depth = 0
+    end_params = -1
+    for i in range(open_pos, len(sig)):
+        if sig[i] == "(":
+            depth += 1
+        elif sig[i] == ")":
+            depth -= 1
+            if depth == 0:
+                end_params = i
+                break
+    if end_params < 0:
+        return None
+    after_qual = re.sub(r"^(?:const|noexcept|override|final|\s)+", "", sig[end_params + 1 :].lstrip())
+    if not after_qual.startswith("{"):
+        return None
+    return m.group(1)
 
 
 def count_callable_params(
