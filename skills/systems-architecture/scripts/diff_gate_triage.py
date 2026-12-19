@@ -24,7 +24,19 @@ _SCRIPT_DIR = str(Path(__file__).resolve().parent)
 if _SCRIPT_DIR not in sys.path:
     sys.path.insert(0, _SCRIPT_DIR)
 
-from _code_masker import classify_and_mask_lines, is_test_path  # noqa: E402
+from _code_masker import (  # noqa: E402
+    ASYNC_THREAD_ABORT_RE,
+    C_FN_CANDIDATE_RE,
+    C_HEAP_ALLOC_RE,
+    C_SOURCE_EXTENSIONS,
+    C_VOID_CALL_DISCARD_RE,
+    FN_DEF_START_RE,
+    assert_has_side_effect_call,
+    classify_and_mask_lines,
+    count_callable_params,
+    has_undef_ndebug_before_assert,
+    is_test_path,
+)
 
 CODE_EXTENSIONS = {
     ".rs", ".c", ".cc", ".cpp", ".cxx", ".h", ".hpp", ".py", ".go",
@@ -63,7 +75,8 @@ FIXED_SLEEP_RE = re.compile(
     r"\b(?:thread::s[l]eep|tokio::time::s[l]eep|time\.s[l]eep|u[s]leep|nanos[l]eep|vTask[D]elay)\s*\("
 )
 THREAD_SPAWN_RE = re.compile(
-    r"\b(?:thread::spawn|thread::Builder::new|pthread_create|CreateThread|threading\.Thread)\b"
+    r"\b(?:thread::spawn|thread::Builder::new|pthread_create|CreateThread|threading\.Thread|"
+    r"xTaskCreate(?:PinnedToCore|Static|StaticPinnedToCore)?|k_thread_create)\b"
 )
 DYNAMIC_ALLOC_RE = re.compile(
     r"(?:\bvec!\s*\[[^;\]]+;\s*(?![0-9_]+\s*\])[^;\]]+\]|\bVec::with_capacity\s*\(|\bbytearray\s*\(\s*(?![0-9_]+\s*\)))"
@@ -82,10 +95,8 @@ GENERIC_BUFREAD_RE = re.compile(r"\bBufRead\b")
 MULTI_READ_CALL_RE = re.compile(r"(?:\bread_exact[A-Za-z0-9_]*\s*\(|\breader\.read\s*\()")
 ALLOW_MANY_ARGS_RE = re.compile(r"\btoo_many_arguments\b")
 PYLINT_MANY_ARGS_RE = re.compile(r"pylint\s*:[^\n]*\btoo-many-(?:positional-)?arguments\b")
-FN_DEF_START_RE = re.compile(
-    r"^\s*(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?(?:unsafe\s+)?(?:fn|def)\s+[A-Za-z_][A-Za-z0-9_]*"
-)
 PUB_SUPER_FIELD_RE = re.compile(r"\bpub\s*\(\s*super\s*\)\s+[A-Za-z_][A-Za-z0-9_]*\s*:")
+HEADER_EXTENSIONS = {".h", ".hpp"}
 MICRO_EXEMPT_STEMS = {"mod", "lib", "main", "__init__", "index", "types", "error", "errors"}
 UMBRELLA_DIR_NAMES = {"scripts", "bin"}
 CONSOLIDATE_STEMS = {"mod", "lib", "__init__", "index"}
@@ -158,12 +169,13 @@ def _collect_untracked_files(repo: Path) -> list[str]:
 def _collect_changed_paths_and_added_lines(
     repo: Path,
     base: str | None,
+    all_files: bool = False,
 ) -> tuple[set[str], dict[str, list[tuple[int, str]]]]:
     changed_files: set[str] = set()
     added_by_file: dict[str, list[tuple[int, str]]] = defaultdict(list)
 
     has_head = _has_head_commit(repo)
-    effective_base = base or ("HEAD" if has_head else None)
+    effective_base = None if all_files else (base or ("HEAD" if has_head else None))
 
     if effective_base:
         name_proc = _run_git(repo, ["diff", "--name-only", effective_base, "--"])
@@ -232,143 +244,14 @@ def _window_matches(
     return False
 
 
-def _count_fn_params(masked_lines: list[str], inline_test_lines: set[int], start_lineno: int) -> int:
-    """Count non-receiver top-level parameters in a `fn`/`def` signature starting at `start_lineno`."""
-    chunks: list[str] = []
-    max_ln = min(len(masked_lines), start_lineno + 30)
-    prefix_end: int | None = None
-    for ln in range(start_lineno, max_ln + 1):
-        if ln in inline_test_lines:
-            break
-        chunks.append(masked_lines[ln - 1])
-        sig_so_far = " ".join(chunks)
-        if prefix_end is None:
-            m0 = FN_DEF_START_RE.match(sig_so_far)
-            if not m0:
-                return 0
-            prefix_end = m0.end()
-        tail = sig_so_far[prefix_end:]
-        # Skip optional `<...>` generics and check whether parameter `(` has closed.
-        pos = 0
-        while pos < len(tail) and tail[pos].isspace():
-            pos += 1
-        if pos < len(tail) and tail[pos] == "<":
-            angle = 0
-            closed_gen = False
-            while pos < len(tail):
-                if tail[pos] == "<":
-                    angle += 1
-                elif tail[pos] == ">":
-                    angle -= 1
-                    if angle == 0:
-                        pos += 1
-                        closed_gen = True
-                        break
-                pos += 1
-            if not closed_gen:
-                continue
-        while pos < len(tail) and tail[pos].isspace():
-            pos += 1
-        if pos >= len(tail):
-            continue
-        if tail[pos] != "(":
-            return 0
-        depth = 0
-        closed_params = False
-        for ch in tail[pos:]:
-            if ch == "(":
-                depth += 1
-            elif ch == ")":
-                depth -= 1
-                if depth == 0:
-                    closed_params = True
-                    break
-        if closed_params:
-            break
-    sig = " ".join(chunks)
-    m = FN_DEF_START_RE.match(sig)
-    if not m:
-        return 0
-    pos = m.end()
-    # Skip optional generic parameter list `<...>` before `(`.
-    while pos < len(sig) and sig[pos].isspace():
-        pos += 1
-    if pos < len(sig) and sig[pos] == "<":
-        angle = 0
-        while pos < len(sig):
-            if sig[pos] == "<":
-                angle += 1
-            elif sig[pos] == ">":
-                angle -= 1
-                if angle == 0:
-                    pos += 1
-                    break
-            pos += 1
-    while pos < len(sig) and sig[pos].isspace():
-        pos += 1
-    if pos >= len(sig) or sig[pos] != "(":
-        return 0
-    paren = 0
-    bracket = 0
-    brace = 0
-    angle = 0
-    start_params = pos + 1
-    end_params = -1
-    for i in range(pos, len(sig)):
-        ch = sig[i]
-        if ch == "(":
-            paren += 1
-        elif ch == ")":
-            paren -= 1
-            if paren == 0:
-                end_params = i
-                break
-    if end_params < 0:
-        return 0
-    raw_params = sig[start_params:end_params]
-    parts: list[str] = []
-    cur: list[str] = []
-    paren = bracket = brace = angle = 0
-    for ch in raw_params:
-        if ch == "(":
-            paren += 1
-        elif ch == ")":
-            paren = max(0, paren - 1)
-        elif ch == "[":
-            bracket += 1
-        elif ch == "]":
-            bracket = max(0, bracket - 1)
-        elif ch == "{":
-            brace += 1
-        elif ch == "}":
-            brace = max(0, brace - 1)
-        elif ch == "<":
-            angle += 1
-        elif ch == ">":
-            angle = max(0, angle - 1)
-        elif ch == "," and paren == 0 and bracket == 0 and brace == 0 and angle == 0:
-            parts.append("".join(cur).strip())
-            cur = []
-            continue
-        cur.append(ch)
-    tail = "".join(cur).strip()
-    if tail:
-        parts.append(tail)
-    count = 0
-    for part in parts:
-        tok = re.sub(r"\s+", " ", part).strip()
-        if not tok:
-            continue
-        if tok in {"self", "&self", "&mut self", "mut self", "cls"} or tok.startswith("self:"):
-            continue
-        count += 1
-    return count
-
-
-def analyze_repo(repo: Path, base: str | None = None) -> dict[str, Any]:
-    """Inspect repo diff + untracked files and emit structured CG-* trigger findings."""
+def analyze_repo(
+    repo: Path,
+    base: str | None = None,
+    all_files: bool = False,
+) -> dict[str, Any]:
+    """Inspect repo diff + untracked files (or full repo when `all_files=True`)."""
     repo = repo.resolve()
-    changed_files, added_by_file = _collect_changed_paths_and_added_lines(repo, base)
+    changed_files, added_by_file = _collect_changed_paths_and_added_lines(repo, base, all_files=all_files)
     tracked_files = _collect_tracked_files(repo)
 
     gates: dict[str, list[dict[str, str]]] = defaultdict(list)
@@ -416,6 +299,7 @@ def analyze_repo(repo: Path, base: str | None = None) -> dict[str, Any]:
         read_call_lines: list[int] = []
         added_pub_super = False
         pub_super_lines: list[int] = []
+        lacks_undef_ndebug = False
 
         if is_code:
             try:
@@ -424,6 +308,9 @@ def analyze_repo(repo: Path, base: str | None = None) -> dict[str, Any]:
                 raw_text = ""
             lines = raw_text.splitlines()
             masked_lines, inline_test_lines = classify_and_mask_lines(rel, lines)
+            lacks_undef_ndebug = (
+                is_test and suffix in C_SOURCE_EXTENSIONS and not has_undef_ndebug_before_assert(lines)
+            )
             file_cache[rel] = (masked_lines, inline_test_lines)
             prod_masked_lines = [
                 ml for idx, ml in enumerate(masked_lines, 1) if idx not in inline_test_lines
@@ -465,7 +352,8 @@ def analyze_repo(repo: Path, base: str | None = None) -> dict[str, Any]:
                             rel,
                         )
                     if (
-                        len(siblings) >= 4
+                        suffix not in HEADER_EXTENSIONS
+                        and len(siblings) >= 4
                         and stem not in MICRO_EXEMPT_STEMS
                         and 0 < len(lines) < 50
                     ):
@@ -563,8 +451,13 @@ def analyze_repo(repo: Path, base: str | None = None) -> dict[str, Any]:
                 if UNSAFE_PANIC_RE.search(masked_line):
                     _add("CG-09", "New unwrap() or panic call in non-test code; verify error taxonomy & bounds", f"{rel}:{lineno}")
 
-                if SILENT_SWALLOW_RE.search(masked_line):
+                if SILENT_SWALLOW_RE.search(masked_line) or (
+                    suffix in C_SOURCE_EXTENSIONS and C_VOID_CALL_DISCARD_RE.search(masked_line)
+                ):
                     _add("CG-09", "Silent result/exception discard added; preserve error taxonomy or increment explicit drop counter", f"{rel}:{lineno}")
+
+                if ASYNC_THREAD_ABORT_RE.search(masked_line):
+                    _add("CG-06", "Unsafe external async thread/task abort; use cooperative stop + self-exit + join", f"{rel}:{lineno}")
 
                 if WALL_CLOCK_RE.search(masked_line):
                     _add("CG-11", "Wall-clock API added; confirm timeouts/leases/elapsed durations use a monotonic clock", f"{rel}:{lineno}")
@@ -572,7 +465,9 @@ def analyze_repo(repo: Path, base: str | None = None) -> dict[str, Any]:
                 if THREAD_SPAWN_RE.search(masked_line):
                     _add("CG-10", "Thread spawn in production path; verify O(1) reactor or bounded M-worker pool under 1-to-N scaling (ban 1-thread-per-entity)", f"{rel}:{lineno}")
 
-                if DYNAMIC_ALLOC_RE.search(masked_line):
+                if DYNAMIC_ALLOC_RE.search(masked_line) or (
+                    suffix in C_SOURCE_EXTENSIONS and C_HEAP_ALLOC_RE.search(masked_line)
+                ):
                     _add("CG-10", "Dynamic buffer allocation in production path; verify bounded pool/scratch reuse on steady-state hot path (0 per-frame heap alloc)", f"{rel}:{lineno}")
 
                 if has_unbuffered_socket and UNBUFFERED_STREAM_IO_RE.search(masked_line):
@@ -583,7 +478,10 @@ def analyze_repo(repo: Path, base: str | None = None) -> dict[str, Any]:
 
                 if ALLOW_MANY_ARGS_RE.search(masked_line) or PYLINT_MANY_ARGS_RE.search(line_text):
                     _add("CG-01", "High-arity function or too_many_arguments suppression (>=8 params); shallow-split smell — encapsulate state in a cohesive struct or keep state machine in one module", f"{rel}:{lineno}")
-                elif FN_DEF_START_RE.match(masked_line) and _count_fn_params(masked_lines, inline_test_lines, lineno) >= 8:
+                elif (
+                    (FN_DEF_START_RE.match(masked_line) or (suffix in C_SOURCE_EXTENSIONS and C_FN_CANDIDATE_RE.match(masked_line)))
+                    and count_callable_params(masked_lines, inline_test_lines, lineno, suffix) >= 8
+                ):
                     _add("CG-01", "High-arity function or too_many_arguments suppression (>=8 params); shallow-split smell — encapsulate state in a cohesive struct or keep state machine in one module", f"{rel}:{lineno}")
 
                 if suffix == ".rs" and PUB_SUPER_FIELD_RE.search(masked_line):
@@ -604,6 +502,9 @@ def analyze_repo(repo: Path, base: str | None = None) -> dict[str, Any]:
 
                 if FIXED_SLEEP_RE.search(masked_line):
                     _add("CG-18", "Fixed sleep call added; avoid sleep-based concurrency sync in favor of deterministic events/virtual clocks", f"{rel}:{lineno}")
+
+                if lacks_undef_ndebug and assert_has_side_effect_call(masked_line):
+                    _add("CG-18", "Side-effecting call inside C assert() without #undef NDEBUG; evaluate into local variable first", f"{rel}:{lineno}")
 
         if (
             is_code
@@ -705,6 +606,11 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Auto-triage Git diff against CG-01..CG-18 gates.")
     parser.add_argument("--repo", default=".", help="Path to Git repository root (default: .)")
     parser.add_argument("--base", default=None, help="Compare against base Git revision (default: HEAD + untracked)")
+    parser.add_argument(
+        "--all-files",
+        action="store_true",
+        help="Scan all tracked + unignored files for full-repo audits on clean trees",
+    )
     parser.add_argument("--json", action="store_true", help="Emit JSON summary instead of human table")
     parser.add_argument(
         "--fail-on-triggers",
@@ -718,7 +624,7 @@ def main() -> int:
         print(f"ERROR: repo directory not found: {repo}", file=sys.stderr)
         return 1
 
-    report = analyze_repo(repo, base=args.base)
+    report = analyze_repo(repo, base=args.base, all_files=args.all_files)
     if args.json:
         print(json.dumps(report, indent=2, ensure_ascii=False))
     else:

@@ -28,7 +28,7 @@ Before coding a new subsystem, protocol change, resource redesign, or cross-laye
 ## 3. Hard Layer Isolation, Seams & Interface Hygiene
 
 - **Mechanism vs. domain semantics & independent siblings**: Keep transport/framing/buffer substrates free of upper-layer protocol semantics; peer adapters depend only on narrow core contracts.
-- **Protocol- & workflow-native abstractions**: Model PAL/HAL layers on standard protocols/workflows — never vendor SDK internal callbacks, coincidental unit alignments, or unsafe async thread termination.
+- **Protocol- & workflow-native abstractions**: Model PAL/HAL layers on standard protocols/workflows — never vendor SDK internal callbacks, coincidental unit alignments, or unsafe async thread termination; keep lock reentrancy and multi-waiter event broadcast parity across all OS backends (`CG-03`, `CG-06`).
 - **Deep modules, anti-collapsing & anti-fragmentation (`CG-01`)**:
   - Keep cohesive contracts (`1 capability <-> 1 deep module`, `prod <= 800L`) and isolate backends (`1 backend <-> 1 dedicated file` behind a thin facade); reject catch-all `*common*`/`*misc*` files and single-file multi-OS monoliths.
   - Extract large inline test suites before splitting `<= 800L` production state machines; ban shallow splits (`>=8`-parameter state-threading helpers, `pub(super)` field sprawl, `<50L` micro-fragments).
@@ -44,7 +44,7 @@ Before coding a new subsystem, protocol change, resource redesign, or cross-laye
 - **Monotonic clock & clock-domain orthogonality (`CG-11`)**: Use local monotonic clocks (`CLOCK_MONOTONIC` / `Instant`) for every timeout, lease, backoff, watchdog, and elapsed measurement — never wall-clock time; never subtract raw timestamps across unsynchronized clock domains or couple transport propagation delay into internal timebases.
 - **Generation / Epoch fencing (`CG-07`)**: Pair every reusable slot, async handle, timer, or reconnectable session ID with a monotonic `generation`/`epoch` counter; check epoch on return/completion so delayed or stale completions fail/drop cleanly without ABA corruption.
 - **Partial-init reverse rollback & Drain-Before-Free teardown (`CG-06`)**: Unwind failed step `k/N` initialization (`1..k-1`) in reverse without clobbering siblings. Ban detached orphan threads/tasks; shut down strictly as **`Stop Admission -> Signal/Cancel -> Bounded Drain/Join -> Free Underlying Pools/Handles`**.
-- **Single retry owner, adaptive hysteresis & monotonic budgets (`CG-12`, `CG-13`)**: Keep one `RetryBudget` owner per causal chain, `enter != exit` hysteresis on mode switches, inner blocking waits strictly shorter than enclosing ceilings, symmetric configurable `write_timeout` alongside `read_timeout`, `0-Hz` event-driven cancellation (no `<=250ms` timeout-polling loops), and slow work offloaded to cancellable async tasks.
+- **Single retry owner, adaptive hysteresis & monotonic budgets (`CG-12`, `CG-13`)**: Keep one `RetryBudget` owner per causal chain, `enter != exit` hysteresis on mode switches, inner blocking waits strictly shorter than enclosing ceilings, symmetric configurable `write_timeout` alongside `read_timeout`, `Service-vs-Wait` predicate symmetry (early-return guards in `service()` suppress `0`-delay readiness in `wait()`/`next_deadline()`), `0-Hz` event-driven cancellation (no `<=250ms` timeout-polling loops), and slow work offloaded to cancellable async tasks.
 
 ## 5. Wire Formats and Clean Evolution (3-Tier Taxonomy, `CG-05`)
 

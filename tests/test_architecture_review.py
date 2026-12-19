@@ -458,6 +458,89 @@ class ArchitectureReviewSelfTest(unittest.TestCase):
                 f"expected CG-01 micro-fragment: {cg01_hits}",
             )
 
+    def test_diff_gate_triage_all_files_c_rules_and_ndebug_assert(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            for cmd in (
+                ["git", "-C", str(repo), "init"],
+                ["git", "-C", str(repo), "config", "user.name", "Test User"],
+                ["git", "-C", str(repo), "config", "user.email", "test@example.invalid"],
+            ):
+                subprocess.run(cmd, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+
+            (repo / "src").mkdir(parents=True)
+            (repo / "tests").mkdir(parents=True)
+            # Clean committed repo with C header (<50L exempt), prototype (ignored),
+            # 8-arg C definition, (void)fn() discard, vTaskDelete(h) vs (NULL), and test assert.
+            (repo / "src" / "a.h").write_text("int proto(int a, int b, int c, int d, int e, int f, int g, int h);\n", encoding="utf-8")
+            (repo / "src" / "b.h").write_text("int b(void);\n", encoding="utf-8")
+            (repo / "src" / "c.h").write_text("int c(void);\n", encoding="utf-8")
+            (repo / "src" / "d.h").write_text("int d(void);\n", encoding="utf-8")
+            (repo / "src" / "eng.c").write_text(
+                "\n".join(
+                    [
+                        "int big(int a, int b, int c, int d, int e, int f, int g, int h) {",
+                        "    (void)a;",
+                        "    (void)notify(b);",
+                        "    void *p = malloc(16);",
+                        "    vTaskDelete(other_handle);",
+                        "    vTaskDelete(NULL);",
+                        "    return p ? 0 : -1;",
+                        "}",
+                    ]
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            (repo / "tests" / "test_eng.c").write_text(
+                "\n".join(
+                    [
+                        "#include <assert.h>",
+                        "int main(void) {",
+                        "    assert(run_step() == 0);",
+                        "    assert(sizeof(int) >= 4);",
+                        "    return 0;",
+                        "}",
+                    ]
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            subprocess.run(["git", "-C", str(repo), "commit", "-m", "init"], check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+
+            proc_diff = subprocess.run(
+                [sys.executable, "-B", str(CANONICAL_TRIAGE_PY), "--repo", str(repo), "--json"],
+                check=True,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+            )
+            self.assertEqual(json.loads(proc_diff.stdout)["triggered_gates"], {})
+
+            proc_all = subprocess.run(
+                [sys.executable, "-B", str(CANONICAL_TRIAGE_PY), "--repo", str(repo), "--all-files", "--json"],
+                check=True,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+            )
+            gates = json.loads(proc_all.stdout)["triggered_gates"]
+            cg01 = gates.get("CG-01", [])
+            self.assertTrue(any("src/eng.c:1" in h["evidence"] and "High-arity" in h["reason"] for h in cg01), cg01)
+            self.assertFalse(any("src/a.h" in h["evidence"] for h in cg01), f"header should not trigger micro/proto CG-01: {cg01}")
+            cg06 = gates.get("CG-06", [])
+            self.assertTrue(any("src/eng.c:5" in h["evidence"] for h in cg06), cg06)
+            self.assertFalse(any("src/eng.c:6" in h["evidence"] for h in cg06), f"vTaskDelete(NULL) must be allowed: {cg06}")
+            cg09 = gates.get("CG-09", [])
+            self.assertTrue(any("src/eng.c:3" in h["evidence"] for h in cg09), cg09)
+            self.assertFalse(any("src/eng.c:2" in h["evidence"] for h in cg09), f"(void)a; must not trigger CG-09: {cg09}")
+            cg10 = gates.get("CG-10", [])
+            self.assertTrue(any("src/eng.c:4" in h["evidence"] for h in cg10), cg10)
+            cg18 = gates.get("CG-18", [])
+            self.assertTrue(any("tests/test_eng.c:3" in h["evidence"] and "NDEBUG" in h["reason"] for h in cg18), cg18)
+            self.assertFalse(any("tests/test_eng.c:4" in h["evidence"] for h in cg18), f"sizeof inside assert is pure: {cg18}")
+
 
 if __name__ == "__main__":
     unittest.main()

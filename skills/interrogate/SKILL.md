@@ -21,7 +21,9 @@ Before spawning reviewers, state the intent in one clear paragraph from the user
 
 ## Step 3. Spawn Reviewers
 
-Launch 2 independent read-only reviewers in parallel (e.g., via read-only research subagents or parallel verifier workers):
+For full-repo or multi-subsystem audits (`>= 4` subsystems), run `diff_gate_triage.py --repo <repo> --all-files` upfront and shard read-only review across `3–4` disjoint domain/layer reviewers (`<= 5` modules per shard) plus `1` formal/build-gate reviewer instead of single-context skimming.
+
+Launch 2 independent read-only reviewers in parallel for focused diffs (e.g., via read-only research subagents or parallel verifier workers):
 
 - **Reviewer A (Deep correctness & architecture)**: `Model: "inherit"` (focus on invariants, concurrency/teardown/epoch safety, boundary contracts, and hot-path determinism).
 - **Reviewer B (Adversarial edge cases & regression modes)**: `Model: "inherit"` by default (focus on regression paths, error-taxonomy preservation, input/security bounds, test falsifiability, and maintainability traps; pass another model only if the user explicitly requests cross-model review or inside `/swarm`).

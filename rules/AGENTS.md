@@ -28,10 +28,10 @@ Workspace `AGENTS.md` / `GEMINI.md` overrides **conflicting clauses only**; non-
 | Production hardening or release sign-off | `production-readiness` + `blast-radius` + `benchmark-checklist` | Timeouts, monotonic clocks/budgets, durability, real repro |
 | Wrap-around, bitfields, bounds, or codecs | `formal-verification` + `smt-proof-z3` | Z3 `QF_BV` with `check_vacuity=True` + SAT witness |
 | Concurrency, teardown drain, fencing, or safety | `formal-verification` + `protocol-model-checking` | TLA+/TLC (`_Buggy`), `loom`/`proptest`/`kani`, `cbmc` |
-| Architecture audit or visual verification gate | `arch-boundary-audit` | DAG + Z3 + TLC `1:1` `_Buggy` kills + HTML report |
+| Architecture audit or visual verification gate | `arch-boundary-audit` | `--all-files` + domain shards, DAG/Z3/TLC `_Buggy`, HTML |
 | Throughput, latency, or regression claims | `benchmark-checklist` | Real limiter, prod tuning, alternating A/B runs |
 | Risky diff, cross-module edit, or refactor impact | `blast-radius` | Levels 4–5 real execution proof on key safety fact |
-| Adversarial pre-ship code stress-test | `interrogate` | Independent parallel reviewers + 4-bucket verdict |
+| Adversarial pre-ship code stress-test | `interrogate` | Sharded parallel reviewers (`--all-files` if >=4) + 4-bucket |
 | Long-running, `/swarm`, or unattended work | `show-me-your-work` | Atomic append-only TSV decision trail |
 
 **Lifecycle Chains**:

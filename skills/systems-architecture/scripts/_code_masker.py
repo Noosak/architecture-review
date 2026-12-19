@@ -357,3 +357,241 @@ def classify_and_mask_lines(rel: str, lines: list[str]) -> tuple[list[str], set[
     if suffix == ".rs" and not is_test_path(rel):
         inline_test_lines = _find_rust_inline_test_lines(masked_lines)
     return masked_lines, inline_test_lines
+
+
+C_SOURCE_EXTENSIONS = {".c", ".cc", ".cpp", ".cxx", ".h", ".hpp"}
+FN_DEF_START_RE = re.compile(
+    r"^\s*(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?(?:unsafe\s+)?(?:fn|def)\s+[A-Za-z_][A-Za-z0-9_]*"
+)
+C_FN_CANDIDATE_RE = re.compile(
+    r"^(?:(?:static|inline|extern|const|volatile|virtual|constexpr)\s+)*"
+    r"[A-Za-z_][A-Za-z0-9_\s\*&<>:]*?\b([A-Za-z_][A-Za-z0-9_]*)\s*\("
+)
+C_CTRL_KEYWORDS = {
+    "if", "for", "while", "switch", "return", "sizeof", "alignof",
+    "_Static_assert", "static_assert", "typeof", "catch", "else", "do",
+}
+C_VOID_CALL_DISCARD_RE = re.compile(r"^\s*\(\s*void\s*\)\s*[A-Za-z_][A-Za-z0-9_]*\s*\(")
+C_HEAP_ALLOC_RE = re.compile(
+    r"\b(?:malloc|calloc|realloc|aligned_alloc|pvPortMalloc|heap_caps_[A-Za-z0-9_]*alloc)\s*\("
+)
+ASYNC_THREAD_ABORT_RE = re.compile(
+    r"\b(?:k_thread_abort|pthread_cancel|TerminateThread)\s*\(|\bvTaskDelete\s*\(\s*(?!NULL\b|0\b)[^)]+\)"
+)
+PURE_ASSERT_CALLS = {"sizeof", "offsetof", "alignof", "memcmp", "strcmp", "strncmp", "strlen"}
+_UNDEF_NDEBUG_RE = re.compile(r"^\s*#\s*undef\s+NDEBUG\b")
+_INC_ASSERT_RE = re.compile(r"^\s*#\s*include\s*[<\"](?:assert\.h|cassert)[>\"]")
+
+
+def has_undef_ndebug_before_assert(raw_lines: list[str]) -> bool:
+    """Return True if `#undef NDEBUG` appears before `#include <assert.h>` / `<cassert>`."""
+    saw_undef = False
+    for line in raw_lines:
+        if _UNDEF_NDEBUG_RE.match(line):
+            saw_undef = True
+        elif _INC_ASSERT_RE.match(line):
+            return saw_undef
+    return False
+
+
+def assert_has_side_effect_call(masked_line: str) -> bool:
+    """Return True when C/C++ `assert(...)` invokes a non-pure callable."""
+    pos = 0
+    while True:
+        m = re.search(r"\bassert\s*\(", masked_line[pos:])
+        if not m:
+            return False
+        start = pos + m.end()
+        depth = 1
+        i = start
+        while i < len(masked_line) and depth > 0:
+            if masked_line[i] == "(":
+                depth += 1
+            elif masked_line[i] == ")":
+                depth -= 1
+            i += 1
+        if depth != 0:
+            return False
+        body = masked_line[start : i - 1]
+        for cm in re.finditer(r"\b([A-Za-z_][A-Za-z0-9_]*)\s*\(", body):
+            if cm.group(1) not in PURE_ASSERT_CALLS:
+                return True
+        pos = i
+
+
+def _split_top_level_params(raw_params: str) -> list[str]:
+    parts: list[str] = []
+    cur: list[str] = []
+    paren = bracket = brace = angle = 0
+    for ch in raw_params:
+        if ch == "(":
+            paren += 1
+        elif ch == ")":
+            paren = max(0, paren - 1)
+        elif ch == "[":
+            bracket += 1
+        elif ch == "]":
+            bracket = max(0, bracket - 1)
+        elif ch == "{":
+            brace += 1
+        elif ch == "}":
+            brace = max(0, brace - 1)
+        elif ch == "<":
+            angle += 1
+        elif ch == ">":
+            angle = max(0, angle - 1)
+        elif ch == "," and paren == 0 and bracket == 0 and brace == 0 and angle == 0:
+            parts.append("".join(cur).strip())
+            cur = []
+            continue
+        cur.append(ch)
+    tail = "".join(cur).strip()
+    if tail:
+        parts.append(tail)
+    return parts
+
+
+def _count_fn_params_rust_py(masked_lines: list[str], inline_test_lines: set[int], start_lineno: int) -> int:
+    chunks: list[str] = []
+    max_ln = min(len(masked_lines), start_lineno + 30)
+    prefix_end: int | None = None
+    for ln in range(start_lineno, max_ln + 1):
+        if ln in inline_test_lines:
+            break
+        chunks.append(masked_lines[ln - 1])
+        sig_so_far = " ".join(chunks)
+        if prefix_end is None:
+            m0 = FN_DEF_START_RE.match(sig_so_far)
+            if not m0:
+                return 0
+            prefix_end = m0.end()
+        tail = sig_so_far[prefix_end:]
+        pos = 0
+        while pos < len(tail) and tail[pos].isspace():
+            pos += 1
+        if pos < len(tail) and tail[pos] == "<":
+            angle = 0
+            closed_gen = False
+            while pos < len(tail):
+                if tail[pos] == "<":
+                    angle += 1
+                elif tail[pos] == ">":
+                    angle -= 1
+                    if angle == 0:
+                        pos += 1
+                        closed_gen = True
+                        break
+                pos += 1
+            if not closed_gen:
+                continue
+        while pos < len(tail) and tail[pos].isspace():
+            pos += 1
+        if pos >= len(tail):
+            continue
+        if tail[pos] != "(":
+            return 0
+        depth = 0
+        closed_params = False
+        for ch in tail[pos:]:
+            if ch == "(":
+                depth += 1
+            elif ch == ")":
+                depth -= 1
+                if depth == 0:
+                    closed_params = True
+                    break
+        if closed_params:
+            break
+    sig = " ".join(chunks)
+    m = FN_DEF_START_RE.match(sig)
+    if not m:
+        return 0
+    pos = m.end()
+    while pos < len(sig) and sig[pos].isspace():
+        pos += 1
+    if pos < len(sig) and sig[pos] == "<":
+        angle = 0
+        while pos < len(sig):
+            if sig[pos] == "<":
+                angle += 1
+            elif sig[pos] == ">":
+                angle -= 1
+                if angle == 0:
+                    pos += 1
+                    break
+            pos += 1
+    while pos < len(sig) and sig[pos].isspace():
+        pos += 1
+    if pos >= len(sig) or sig[pos] != "(":
+        return 0
+    paren = 0
+    end_params = -1
+    for i in range(pos, len(sig)):
+        if sig[i] == "(":
+            paren += 1
+        elif sig[i] == ")":
+            paren -= 1
+            if paren == 0:
+                end_params = i
+                break
+    if end_params < 0:
+        return 0
+    count = 0
+    for part in _split_top_level_params(sig[pos + 1 : end_params]):
+        tok = re.sub(r"\s+", " ", part).strip()
+        if not tok or tok in {"self", "&self", "&mut self", "mut self", "cls"} or tok.startswith("self:"):
+            continue
+        count += 1
+    return count
+
+
+def _count_c_def_params(masked_lines: list[str], inline_test_lines: set[int], start_lineno: int) -> int:
+    first = masked_lines[start_lineno - 1]
+    if not first or first[0].isspace() or first.lstrip().startswith("#"):
+        return 0
+    m = C_FN_CANDIDATE_RE.match(first)
+    if not m or m.group(1) in C_CTRL_KEYWORDS:
+        return 0
+    if "=" in first[: m.end()]:
+        return 0
+    sig = " ".join(
+        masked_lines[ln - 1]
+        for ln in range(start_lineno, min(len(masked_lines), start_lineno + 20) + 1)
+        if ln not in inline_test_lines
+    )
+    open_pos = m.end() - 1
+    depth = 0
+    end_params = -1
+    for i in range(open_pos, len(sig)):
+        if sig[i] == "(":
+            depth += 1
+        elif sig[i] == ")":
+            depth -= 1
+            if depth == 0:
+                end_params = i
+                break
+    if end_params < 0:
+        return 0
+    after = sig[end_params + 1 :].lstrip()
+    # Require function body `{` (skip prototypes ending in `;` and macros/exprs).
+    after_qual = re.sub(r"^(?:const|noexcept|override|final|\s)+", "", after)
+    if not after_qual.startswith("{"):
+        return 0
+    raw_params = sig[open_pos + 1 : end_params].strip()
+    if not raw_params or raw_params == "void":
+        return 0
+    return sum(1 for p in _split_top_level_params(raw_params) if p and p != "void")
+
+
+def count_callable_params(
+    masked_lines: list[str],
+    inline_test_lines: set[int],
+    start_lineno: int,
+    suffix: str,
+) -> int:
+    """Count parameters on Rust/Python `fn`/`def` or C/C++ callable definitions."""
+    if suffix in {".rs", ".py"}:
+        return _count_fn_params_rust_py(masked_lines, inline_test_lines, start_lineno)
+    if suffix in C_SOURCE_EXTENSIONS:
+        return _count_c_def_params(masked_lines, inline_test_lines, start_lineno)
+    return 0
