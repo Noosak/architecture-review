@@ -34,7 +34,7 @@ class ArchitectureReviewSelfTest(unittest.TestCase):
     def test_rules_and_checklist_structure(self) -> None:
         agents_text = AGENTS_MD.read_text(encoding="utf-8")
         agents_bytes = len(agents_text.encode("utf-8"))
-        self.assertLess(agents_bytes, 5800, f"always_on AGENTS.md too bloated: {agents_bytes} bytes")
+        self.assertLess(agents_bytes, 3500, f"always_on AGENTS.md too bloated: {agents_bytes} bytes")
         max_line = max((len(line) for line in agents_text.splitlines()), default=0)
         self.assertLess(max_line, 400, f"AGENTS.md line too long (attention dilution): {max_line} chars")
         for expected in (

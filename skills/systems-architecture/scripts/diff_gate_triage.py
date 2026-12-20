@@ -33,6 +33,11 @@ from _code_masker import (  # noqa: E402
     classify_and_mask_lines,
     is_test_path,
 )
+from _triage_skill_router import (  # noqa: E402
+    find_paired_lifecycle_counterparts,
+    route_domain_skills,
+    write_triage_stamp,
+)
 from _triage_test_isolation import test_isolation_defects  # noqa: E402
 from _triage_lang_checks import (  # noqa: E402
     CG07_REASON,
@@ -296,6 +301,8 @@ def analyze_repo(
             gates[gate_id].append(item)
 
     candidate_symbols: list[tuple[str, str, int]] = []
+    callables_by_file: dict[str, list[tuple[str, int, int]]] = {}
+    added_nums_by_file: dict[str, set[int]] = {}
     file_cache: dict[str, tuple[list[str], set[int]]] = {}
     all_code_files = sorted(
         {
@@ -677,9 +684,22 @@ def analyze_repo(
                 break
 
     ordered_gates = {gid: gates[gid] for gid in sorted(gates)}
+    for rel in sorted(changed_files):
+        if Path(rel).suffix.lower() in CODE_EXTENSIONS and not is_test_path(rel):
+            m_lines, t_lines = _get_masked(rel)
+            callables_by_file[rel] = [
+                (fn, st, cl) for fn, st, cl, _cnt in iter_callable_defs(m_lines, t_lines, Path(rel).suffix.lower())
+            ]
+            added_nums_by_file[rel] = {ln for ln, _txt in added_by_file.get(rel, [])}
+    routed_skills = route_domain_skills(sorted(changed_files), added_by_file, ordered_gates)
+    paired_hints = find_paired_lifecycle_counterparts(callables_by_file, added_nums_by_file)
+    if base is None and not all_files:
+        write_triage_stamp(repo, routed_skills)
     return {
         "repo": repo.as_posix(),
         "changed_files": sorted(changed_files),
+        "routed_skills": routed_skills,
+        "paired_lifecycle_hints": paired_hints,
         "triggered_gates": ordered_gates,
     }
 
@@ -691,6 +711,18 @@ def format_human_report(report: dict[str, Any]) -> str:
         f"diff_gate_triage: {len(report['changed_files'])} changed file(s), "
         f"{len(gates)} gate(s) triggered"
     )
+    routed = report.get("routed_skills") or []
+    if routed:
+        lines.append("")
+        lines.append("Required Domain Skills to Read (read_file before judging/committing):")
+        for item in routed:
+            lines.append(f"  - `{item['skill']}` ({item['evidence']})")
+    paired = report.get("paired_lifecycle_hints") or []
+    if paired:
+        lines.append("")
+        lines.append("Paired Lifecycle Counterparts to Inspect Together:")
+        for hint in paired:
+            lines.append(f"  - {hint}")
     if not gates:
         lines.append("No high-risk diff triggers detected; run standard targeted unit tests.")
         if not report["changed_files"]:

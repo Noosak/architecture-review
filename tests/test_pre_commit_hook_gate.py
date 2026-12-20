@@ -1,0 +1,133 @@
+#!/usr/bin/env python3
+"""Unit tests for deterministic skill routing, lifecycle pairing, and PreToolUse commit gate."""
+
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+SCRIPTS_DIR = REPO_ROOT / "scripts"
+TRIAGE_SCRIPTS = REPO_ROOT / "skills" / "systems-architecture" / "scripts"
+
+sys.path.insert(0, str(SCRIPTS_DIR))
+sys.path.insert(0, str(TRIAGE_SCRIPTS))
+
+import _triage_skill_router  # noqa: E402
+import diff_gate_triage  # noqa: E402
+import pre_commit_hook_gate  # noqa: E402
+
+
+def _git(repo: Path, *args: str) -> None:
+    subprocess.run(["git", "-C", str(repo), *args], check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+
+
+class PreCommitHookAndRouterTest(unittest.TestCase):
+    def test_skill_router_and_paired_lifecycle_hints(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            _git(repo, "init", "-b", "main")
+            _git(repo, "config", "user.name", "Test")
+            _git(repo, "config", "user.email", "t@example.com")
+            (repo / "src").mkdir()
+            (repo / "tools" / "live-bench").mkdir(parents=True)
+            (repo / "src" / "jtag_hal.c").write_text(
+                "void jtag_hal_connect(int p) {\n    (void)p;\n}\n"
+                "void jtag_hal_isolate(int p) {\n    (void)p;\n}\n",
+                encoding="utf-8",
+            )
+            _git(repo, "add", "-A")
+            _git(repo, "commit", "-m", "base")
+
+            (repo / "src" / "jtag_hal.c").write_text(
+                "void jtag_hal_connect(int p) {\n    int cap = 0;\n    (void)cap;\n    (void)p;\n}\n"
+                "void jtag_hal_isolate(int p) {\n    (void)p;\n}\n",
+                encoding="utf-8",
+            )
+            (repo / "tools" / "live-bench" / "hil_probe.py").write_text(
+                "print(f'THROUGHPUT={1.2:.2f} MB/s')\n",
+                encoding="utf-8",
+            )
+            report = diff_gate_triage.analyze_repo(repo)
+            skill_names = {s["skill"] for s in report["routed_skills"]}
+            self.assertIn("benchmark-checklist", skill_names)
+            self.assertIn("simulation-testing", skill_names)
+            self.assertIn("embedded-usb-debug", skill_names)
+            self.assertIn("rust-c-cpp-engineering", skill_names)
+            self.assertTrue(
+                any("jtag_hal_connect" in h and "jtag_hal_isolate" in h for h in report["paired_lifecycle_hints"]),
+                report["paired_lifecycle_hints"],
+            )
+            human = diff_gate_triage.format_human_report(report)
+            self.assertIn("Required Domain Skills to Read", human)
+            self.assertIn("Paired Lifecycle Counterparts to Inspect Together", human)
+
+    def test_pre_commit_hook_gate_stamp_lifecycle(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            repo = base / "proj"
+            stamp_dir = base / "stamps"
+            fake_exempt = base / "other_temp"
+            fake_exempt.mkdir()
+            repo.mkdir()
+            _git(repo, "init", "-b", "main")
+            _git(repo, "config", "user.name", "Test")
+            _git(repo, "config", "user.email", "t@example.com")
+            (repo / "a.txt").write_text("v1\n", encoding="utf-8")
+            _git(repo, "add", "-A")
+            _git(repo, "commit", "-m", "c1")
+
+            non_commit = {
+                "toolCall": {"name": "run_command", "args": {"CommandLine": "git status -sb"}},
+                "cwd": str(repo),
+            }
+            self.assertEqual(
+                pre_commit_hook_gate.evaluate_hook_payload(
+                    non_commit, stamp_dir=stamp_dir, exempt_temp_root=fake_exempt
+                )["decision"],
+                "allow",
+            )
+
+            commit_payload = {
+                "toolCall": {"name": "run_command", "args": {"CommandLine": 'git commit -m "c2"'}},
+                "cwd": str(repo),
+            }
+            # Temp-exempt repos are always allowed.
+            self.assertEqual(
+                pre_commit_hook_gate.evaluate_hook_payload(
+                    commit_payload, stamp_dir=stamp_dir, exempt_temp_root=base
+                )["decision"],
+                "allow",
+            )
+            # Non-exempt repo without triage stamp is denied.
+            denied = pre_commit_hook_gate.evaluate_hook_payload(
+                commit_payload, stamp_dir=stamp_dir, exempt_temp_root=fake_exempt
+            )
+            self.assertEqual(denied["decision"], "deny")
+            self.assertIn("diff_gate_triage.py", denied["reason"])
+
+            # Writing a fresh stamp for current HEAD allows commit.
+            _triage_skill_router.write_triage_stamp(repo, [], stamp_dir=stamp_dir)
+            self.assertEqual(
+                pre_commit_hook_gate.evaluate_hook_payload(
+                    commit_payload, stamp_dir=stamp_dir, exempt_temp_root=fake_exempt
+                )["decision"],
+                "allow",
+            )
+
+            # Advancing HEAD invalidates the previous stamp until re-triaged.
+            (repo / "a.txt").write_text("v2\n", encoding="utf-8")
+            _git(repo, "add", "-A")
+            _git(repo, "commit", "-m", "c2")
+            denied_after = pre_commit_hook_gate.evaluate_hook_payload(
+                commit_payload, stamp_dir=stamp_dir, exempt_temp_root=fake_exempt
+            )
+            self.assertEqual(denied_after["decision"], "deny")
+
+
+if __name__ == "__main__":
+    unittest.main()
