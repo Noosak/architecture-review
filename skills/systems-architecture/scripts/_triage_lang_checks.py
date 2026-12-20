@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import re
 
+from pathlib import Path
+
 from _code_masker import (
     C_CTRL_KEYWORDS, C_SOURCE_EXTENSIONS, _match_delim,
     _split_top_level_commas, _split_top_level_params, _tokenize_rust_masked,
@@ -340,3 +342,38 @@ def py_silent_except_line(masked_lines: list[str], lineno: int) -> int | None:
 
 def has_cg07_dirty_or_busy(masked_line: str) -> bool:
     return bool(CG07_RE.search(masked_line))
+
+
+_BACKEND_TOKENS = frozenset({
+    "posix", "win32", "windows", "linux", "macos", "unix", "darwin", "bsd",
+    "freertos", "zephyr", "threadx", "rtthread", "baremetal", "lwip", "smoltcp",
+    "esp", "idf", "stm32", "nrf", "sil", "sim", "mock", "stub", "null", "noop",
+    "cherryusb", "tinyusb", "libusb", "winusb", "tokio", "asyncstd", "smol",
+})
+_BACKEND_PREFIX_ENDS = ("_pal", "_osal", "_hal", "_backend", "_driver", "_port")
+
+
+def are_sibling_backend_peers(rel_a: str, rel_b: str) -> bool:
+    """Return True when two same-dir, same-ext files implement sibling `1 backend <-> 1 file` peers."""
+    if rel_a == rel_b:
+        return False
+    pa, pb = Path(rel_a), Path(rel_b)
+    if pa.parent != pb.parent or pa.suffix.lower() != pb.suffix.lower():
+        return False
+    parts_a = pa.stem.lower().split("_")
+    parts_b = pb.stem.lower().split("_")
+    common = 0
+    for ta, tb in zip(parts_a, parts_b):
+        if ta != tb:
+            break
+        common += 1
+    if common == 0 or common >= len(parts_a) or common >= len(parts_b):
+        return False
+    prefix = "_".join(parts_a[:common])
+    if len(prefix) < 4:
+        return False
+    suf_a = parts_a[common:]
+    suf_b = parts_b[common:]
+    if prefix.endswith(_BACKEND_PREFIX_ENDS) or prefix in {"pal", "osal", "hal", "backend", "driver", "port"}:
+        return True
+    return len(suf_a) == 1 and len(suf_b) == 1 and suf_a[0] in _BACKEND_TOKENS and suf_b[0] in _BACKEND_TOKENS

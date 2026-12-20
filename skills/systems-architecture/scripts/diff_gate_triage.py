@@ -37,6 +37,7 @@ from _triage_lang_checks import (  # noqa: E402
     CG07_REASON,
     CONDITIONAL_GUARD_RE,
     C_VOID_CALL_DISCARD_RE,
+    are_sibling_backend_peers,
     collect_nodiscard_c_funcs,
     has_cg07_dirty_or_busy,
     is_bare_nodiscard_call,
@@ -633,14 +634,23 @@ def analyze_repo(
                     if m_def and m_def.group(1) in candidate_names:
                         sym_locs[m_def.group(1)].append(f"{rel}:{idx}")
 
+        seen_cg02_pairs: set[tuple[str, str, str]] = set()
         for sym, def_rel, def_line in candidate_symbols:
-            others = [loc for loc in sym_locs[sym] if not loc.startswith(f"{def_rel}:")]
-            if others:
+            def_loc = f"{def_rel}:{def_line}"
+            for other_loc in sym_locs[sym]:
+                other_rel = other_loc.rsplit(":", 1)[0]
+                if other_rel == def_rel or are_sibling_backend_peers(def_rel, other_rel):
+                    continue
+                pair_key = (sym, min(def_loc, other_loc), max(def_loc, other_loc))
+                if pair_key in seen_cg02_pairs:
+                    continue
+                seen_cg02_pairs.add(pair_key)
                 _add(
                     "CG-02",
                     f"Symbol `{sym}` also defined elsewhere (Extract-and-Retire or compile-time assert required)",
-                    f"{def_rel}:{def_line} vs {others[0]}",
+                    f"{pair_key[1]} vs {pair_key[2]}",
                 )
+                break
 
     ordered_gates = {gid: gates[gid] for gid in sorted(gates)}
     return {

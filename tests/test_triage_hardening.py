@@ -288,6 +288,29 @@ class TriageHardeningTest(unittest.TestCase):
             cg10_evs = [h["evidence"] for h in gates.get("CG-10", [])]
             self.assertFalse(any("src/rw.rs" in e for e in cg10_evs), cg10_evs)
 
+    def test_cg02_symmetric_dedup_and_sibling_backend_peer_exemption(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            _init_repo(repo)
+            (repo / "src").mkdir()
+            _git(repo, "add", "-A")
+            _git(repo, "commit", "--allow-empty", "-m", "base")
+
+            (repo / "src" / "net_pal_lwip.c").write_text("int net_pal_send_pkt(void) { return 1; }\n", encoding="utf-8")
+            (repo / "src" / "net_pal_posix.c").write_text("int net_pal_send_pkt(void) { return 2; }\n", encoding="utf-8")
+            (repo / "src" / "sys_osal_freertos.h").write_text("static inline int osal_lock_try(void) { return 1; }\n", encoding="utf-8")
+            (repo / "src" / "sys_osal_zephyr.h").write_text("static inline int osal_lock_try(void) { return 2; }\n", encoding="utf-8")
+            (repo / "src" / "alpha_dup.c").write_text("int shared_calc_hash(int x) { return x + 1; }\n", encoding="utf-8")
+            (repo / "src" / "beta_dup.c").write_text("int shared_calc_hash(int x) { return x + 2; }\n", encoding="utf-8")
+
+            gates = json.loads(_run_triage(repo, "--json").stdout)["triggered_gates"]
+            cg02 = gates.get("CG-02", [])
+            self.assertFalse(any("net_pal_send_pkt" in h["reason"] for h in cg02), cg02)
+            self.assertFalse(any("osal_lock_try" in h["reason"] for h in cg02), cg02)
+            dup_hits = [h for h in cg02 if "shared_calc_hash" in h["reason"]]
+            self.assertEqual(len(dup_hits), 1, dup_hits)
+            self.assertEqual(dup_hits[0]["evidence"], "src/alpha_dup.c:1 vs src/beta_dup.c:1")
+
 
 if __name__ == "__main__":
     unittest.main()
