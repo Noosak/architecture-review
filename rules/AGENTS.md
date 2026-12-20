@@ -13,6 +13,7 @@
 2. **Plan-Handoff Gate Survivability (Ban Lazy Plan Pointers)**: Never emit bare `"Run CG-01..CG-18"` stubs. Expand concrete commands + resolved `<systems-architecture-skill-dir>/scripts/diff_gate_triage.py` inside **`Pre-Commit Completion Gate`**.
 3. **Scope & Precedence**: Rigor tracks highest-risk artifact touched. Workspace `AGENTS.md`/`GEMINI.md` overrides **conflicting clauses only**; `CG-01`..`CG-18` and `Gate Receipt` apply additively.
 4. **Tiered Dispatch & 4-Boundary Escalation**: Worker briefs freeze symmetric lifecycles (`acquire/connect <-> release/isolate/finally`), bound scope (`1-3` files), and list 1-cmd gates.
+   Isolate high-fanout read-only exploration (`>=4` files/logs) or orthogonal side-checks in read-only subagents returning `file:line` anchors; keep `1-2` file lookups inline.
    Reviewers `MUST` emit **`[ESCALATE_TO_PLANNER]`** and halt patching on: `(a)` `0->1` cross-layer/repo ADR or capacity redesign, `(b)` first-time/vacuous TLA+/Z3 spec work, `(c)` multi-physics/SI fault bisection lacking hardware proof, or `(d)` `>=2` non-converging rework rounds.
 
 ## 3. Mandatory Pre-Commit Triage & Gate Receipt

@@ -15,8 +15,26 @@ from pathlib import Path
 
 STAMP_DIR_NAME = "agy_triage_stamps"
 STAMP_TTL_SECONDS = 1800
+_GIT_OVERRIDE_VARS = (
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_INDEX_FILE",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_COMMON_DIR",
+    "GIT_PREFIX",
+)
 _GIT_COMMIT_RE = re.compile(r"\bgit(?:\.exe)?\b[^\r\n;&|]*\bcommit\b", re.IGNORECASE)
 _GIT_C_FLAG_RE = re.compile(r"""-C\s+(?:"([^"]+)"|'([^']+)'|(\S+))""")
+_SHELL_C_RE = re.compile(
+    r"""^\s*(?:(?:sh|bash|zsh)(?:\.exe)?\s+(?:-\w*c\w*\s+))(?:"([^"]*)"|'([^']*)')\s*$""",
+    re.IGNORECASE,
+)
+_CD_CLAUSE_RE = re.compile(
+    r"""^\s*(cd|chdir|pushd|popd|set-location|push-location|pop-location|sl)(?:\s+(.*))?$""",
+    re.IGNORECASE,
+)
+_CD_FLAG_RE = re.compile(r"""^(?:/d|-path|-literalpath)\s+""", re.IGNORECASE)
 _TRIAGE_SCRIPT = (
     Path(__file__).resolve().parent.parent
     / "skills"
@@ -24,6 +42,11 @@ _TRIAGE_SCRIPT = (
     / "scripts"
     / "diff_gate_triage.py"
 )
+
+
+def _clean_git_env() -> dict[str, str]:
+    """Strip inherited GIT_* hook overrides so subprocesses target their own repo."""
+    return {k: v for k, v in os.environ.items() if k not in _GIT_OVERRIDE_VARS}
 
 
 def _stamp_path(toplevel: str, stamp_dir: Path) -> Path:
@@ -35,6 +58,7 @@ def _stamp_path(toplevel: str, stamp_dir: Path) -> Path:
 def _repo_state(path: Path) -> tuple[str, str] | None:
     top = subprocess.run(
         ["git", "-C", str(path), "rev-parse", "--show-toplevel"],
+        env=_clean_git_env(),
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
@@ -45,6 +69,7 @@ def _repo_state(path: Path) -> tuple[str, str] | None:
     toplevel = os.path.realpath(top.stdout.strip())
     head = subprocess.run(
         ["git", "-C", toplevel, "rev-parse", "--verify", "HEAD"],
+        env=_clean_git_env(),
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
@@ -52,6 +77,18 @@ def _repo_state(path: Path) -> tuple[str, str] | None:
     )
     head_sha = head.stdout.strip() if head.returncode == 0 and head.stdout.strip() else "UNBORN"
     return toplevel, head_sha
+
+
+def _is_dirty(repo: Path) -> bool:
+    dirty = subprocess.run(
+        ["git", "-C", str(repo), "status", "--porcelain"],
+        env=_clean_git_env(),
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        check=False,
+    )
+    return dirty.returncode == 0 and bool(dirty.stdout.strip())
 
 
 def _is_under_dir(path: str, base_dir: Path) -> bool:
@@ -62,43 +99,154 @@ def _is_under_dir(path: str, base_dir: Path) -> bool:
         return False
 
 
+def _split_command_clauses(cmd: str) -> list[str]:
+    """Split a shell command on `&&`, `||`, `;`, and newlines outside quotes."""
+    clauses: list[str] = []
+    buf: list[str] = []
+    quote: str | None = None
+    i = 0
+    n = len(cmd)
+    while i < n:
+        ch = cmd[i]
+        if quote is not None:
+            buf.append(ch)
+            if ch == "\\" and quote == '"' and i + 1 < n:
+                i += 1
+                buf.append(cmd[i])
+            elif ch == quote:
+                quote = None
+            i += 1
+            continue
+        if ch in ('"', "'"):
+            quote = ch
+            buf.append(ch)
+            i += 1
+            continue
+        if ch in (";", "\r", "\n"):
+            clauses.append("".join(buf))
+            buf.clear()
+            i += 1
+            continue
+        if ch in ("&", "|") and i + 1 < n and cmd[i + 1] == ch:
+            clauses.append("".join(buf))
+            buf.clear()
+            i += 2
+            continue
+        buf.append(ch)
+        i += 1
+    if buf:
+        clauses.append("".join(buf))
+    return clauses
+
+
+def _strip_clause_wrappers(clause: str) -> str:
+    s = clause.strip()
+    while s.startswith("("):
+        s = s[1:].strip()
+    while s.endswith(")") and s.count("(") < s.count(")"):
+        s = s[:-1].strip()
+    return s
+
+
+def _unquote_arg(raw: str) -> str:
+    s = raw.strip()
+    if len(s) >= 2 and s[0] == s[-1] and s[0] in ('"', "'"):
+        return s[1:-1]
+    return s
+
+
+def _parse_first_token(text: str) -> str:
+    s = text.strip()
+    if not s:
+        return ""
+    if s[0] in ('"', "'"):
+        q = s[0]
+        end = s.find(q, 1)
+        return s[1:end] if end != -1 else s[1:]
+    return s.split(None, 1)[0]
+
+
 def _resolve_target_repos(cmd: str, cwd: str) -> list[Path]:
     targets: list[Path] = []
     saw_var = False
-    for m_seg in _GIT_COMMIT_RE.finditer(cmd):
-        seg = m_seg.group(0)
-        if re.search(r"--(?:help|version)\b", seg):
-            continue
-        c_matches = list(_GIT_C_FLAG_RE.finditer(seg))
-        if not c_matches:
-            if cwd:
-                targets.append(Path(cwd))
-            continue
-        for mc in c_matches:
-            raw_arg = mc.group(1) or mc.group(2) or mc.group(3) or ""
-            if "$" in raw_arg or "%" in raw_arg:
-                saw_var = True
+    cur_dir: Path | None = Path(cwd) if cwd else None
+    dir_stack: list[Path | None] = []
+
+    def _walk(text: str) -> None:
+        nonlocal saw_var, cur_dir
+        for raw_clause in _split_command_clauses(text):
+            clause = _strip_clause_wrappers(raw_clause)
+            if not clause:
                 continue
-            cand = Path(raw_arg)
-            if not cand.is_absolute() and cwd:
-                cand = Path(cwd) / cand
-            targets.append(cand)
+            m_sh = _SHELL_C_RE.match(clause)
+            if m_sh:
+                inner = m_sh.group(1) if m_sh.group(1) is not None else (m_sh.group(2) or "")
+                _walk(inner)
+                continue
+            m_cd = _CD_CLAUSE_RE.match(clause)
+            if m_cd:
+                verb = m_cd.group(1).lower()
+                rest = (m_cd.group(2) or "").strip()
+                if verb in ("popd", "pop-location"):
+                    if dir_stack:
+                        cur_dir = dir_stack.pop()
+                    else:
+                        cur_dir = None
+                        saw_var = True
+                    continue
+                if verb in ("pushd", "push-location"):
+                    dir_stack.append(cur_dir)
+                rest = _CD_FLAG_RE.sub("", rest).strip()
+                raw_arg = _unquote_arg(_parse_first_token(rest))
+                if not raw_arg or raw_arg == "-":
+                    cur_dir = None
+                    saw_var = True
+                    continue
+                if (
+                    "$" in raw_arg
+                    or "%" in raw_arg
+                    or raw_arg.startswith("~")
+                    or (os.name == "nt" and raw_arg.startswith("/") and not Path(raw_arg).exists())
+                ):
+                    cur_dir = None
+                    saw_var = True
+                    continue
+                cand = Path(raw_arg)
+                cur_dir = cand if cand.is_absolute() else ((cur_dir / cand) if cur_dir is not None else cand)
+                continue
+
+            for m_seg in _GIT_COMMIT_RE.finditer(clause):
+                seg = m_seg.group(0)
+                if re.search(r"--(?:help|version)\b", seg):
+                    continue
+                c_matches = list(_GIT_C_FLAG_RE.finditer(seg))
+                if not c_matches:
+                    if cur_dir is not None:
+                        targets.append(cur_dir)
+                    else:
+                        saw_var = True
+                    continue
+                for mc in c_matches:
+                    raw_arg = mc.group(1) or mc.group(2) or mc.group(3) or ""
+                    if "$" in raw_arg or "%" in raw_arg or raw_arg.startswith("~"):
+                        saw_var = True
+                        continue
+                    cand = Path(raw_arg)
+                    if not cand.is_absolute():
+                        anchor = cur_dir if cur_dir is not None else (Path(cwd) if cwd else None)
+                        if anchor is not None:
+                            cand = anchor / cand
+                    targets.append(cand)
+
+    _walk(cmd)
     if saw_var and cwd:
         base = Path(cwd)
-        if (base / ".git").exists():
+        if (base / ".git").exists() and _is_dirty(base):
             targets.append(base)
         if base.is_dir():
             for child in sorted(base.iterdir()):
-                if child.is_dir() and (child / ".git").exists():
-                    dirty = subprocess.run(
-                        ["git", "-C", str(child), "status", "--porcelain"],
-                        stdout=subprocess.PIPE,
-                        stderr=subprocess.PIPE,
-                        text=True,
-                        check=False,
-                    )
-                    if dirty.returncode == 0 and dirty.stdout.strip():
-                        targets.append(child)
+                if child.is_dir() and (child / ".git").exists() and _is_dirty(child):
+                    targets.append(child)
     return targets
 
 

@@ -128,6 +128,51 @@ class PreCommitHookAndRouterTest(unittest.TestCase):
             )
             self.assertEqual(denied_after["decision"], "deny")
 
+    def test_pre_commit_hook_gate_tracks_cd_and_location_changes(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            super_repo = base / "super"
+            child_repo = super_repo / "child"
+            stamp_dir = base / "stamps"
+            fake_exempt = base / "other_temp"
+            fake_exempt.mkdir()
+            child_repo.mkdir(parents=True)
+            for repo in (super_repo, child_repo):
+                _git(repo, "init", "-b", "main")
+                _git(repo, "config", "user.name", "Test")
+                _git(repo, "config", "user.email", "t@example.com")
+                (repo / "f.txt").write_text("v1\n", encoding="utf-8")
+                _git(repo, "add", "f.txt")
+                _git(repo, "commit", "-m", "init")
+
+            # No False Deny: parent unstamped, child stamped -> cd / Push-Location allowed.
+            _triage_skill_router.write_triage_stamp(child_repo, [], stamp_dir=stamp_dir)
+            for cmd in (
+                'cd child && git commit -m "ok"',
+                'Push-Location child; git commit -m "ok"',
+            ):
+                payload = {
+                    "toolCall": {"name": "run_command", "args": {"CommandLine": cmd}},
+                    "cwd": str(super_repo),
+                }
+                res = pre_commit_hook_gate.evaluate_hook_payload(
+                    payload, stamp_dir=stamp_dir, exempt_temp_root=fake_exempt
+                )
+                self.assertEqual(res["decision"], "allow", f"unexpected deny for {cmd}: {res}")
+
+            # No False Allow: parent stamped, child unstamped -> cd child denied on child.
+            fresh_stamps = base / "stamps2"
+            _triage_skill_router.write_triage_stamp(super_repo, [], stamp_dir=fresh_stamps)
+            sneak_payload = {
+                "toolCall": {"name": "run_command", "args": {"CommandLine": 'cd child && git commit -m "sneak"'}},
+                "cwd": str(super_repo),
+            }
+            denied = pre_commit_hook_gate.evaluate_hook_payload(
+                sneak_payload, stamp_dir=fresh_stamps, exempt_temp_root=fake_exempt
+            )
+            self.assertEqual(denied["decision"], "deny")
+            self.assertIn("child", denied["reason"])
+
 
 if __name__ == "__main__":
     unittest.main()
