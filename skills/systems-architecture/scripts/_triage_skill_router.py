@@ -12,7 +12,24 @@ import time
 from pathlib import Path, PurePosixPath
 from typing import Any
 
+from _code_masker import classify_and_mask_lines
+
 STAMP_DIR_NAME = "agy_triage_stamps"
+_GIT_OVERRIDE_VARS = (
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_INDEX_FILE",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_COMMON_DIR",
+    "GIT_PREFIX",
+)
+_PROSE_ONLY_EXTENSIONS = {".md", ".txt", ".rst"}
+_MASKABLE_CODE_EXTENSIONS = {
+    ".rs", ".c", ".cc", ".cpp", ".cxx", ".h", ".hpp", ".hh", ".hxx", ".py", ".go",
+    ".ts", ".tsx", ".js", ".jsx", ".java", ".kt", ".swift", ".zig", ".ps1", ".sh",
+}
+_NON_SENTENCE_ABBREVS = ("e.g.", "i.e.", "incl.", "vs.", "cf.")
 
 _BENCH_CONTENT_RE = re.compile(
     r"(?<![a-z0-9])(?:THROUGHPUT|MB/s|KB/s|GB/s|MiB/s|KiB/s|PPS|latency|p99|p95|p50|benchmark|elapsed_ms)(?![a-z0-9])",
@@ -91,6 +108,7 @@ def route_domain_skills(
     added_by_file: dict[str, list[tuple[int, str]]],
     triggered_gates: dict[str, list[dict[str, str]]],
     query: str | None = None,
+    masked_added_by_file: dict[str, list[tuple[int, str]]] | None = None,
 ) -> list[dict[str, str]]:
     """Deterministically map changed paths, added code, gates, and query text to SKILL.md names."""
     reasons: dict[str, list[str]] = {}
@@ -140,7 +158,16 @@ def route_domain_skills(
         norm = rel.replace("\\", "/")
         p = Path(norm)
         suffix = p.suffix.lower()
-        added_text = "\n".join(text for _ln, text in added_by_file.get(rel, []))
+        if suffix in _PROSE_ONLY_EXTENSIONS:
+            added_text = ""
+        elif masked_added_by_file is not None and rel in masked_added_by_file:
+            added_text = "\n".join(text for _ln, text in masked_added_by_file[rel])
+        elif suffix in _MASKABLE_CODE_EXTENSIONS:
+            raw_chunk = [text for _ln, text in added_by_file.get(rel, [])]
+            masked_chunk, _ = classify_and_mask_lines(norm, raw_chunk)
+            added_text = "\n".join(masked_chunk)
+        else:
+            added_text = "\n".join(text for _ln, text in added_by_file.get(rel, []))
 
         if suffix in {".rs", ".c", ".cc", ".cpp", ".h", ".hpp"}:
             _want("rust-c-cpp-engineering", norm)
@@ -211,24 +238,29 @@ def find_paired_lifecycle_counterparts(
     return hints
 
 
-def _canonical_repo_info(repo: Path) -> tuple[str, str] | None:
-    top = subprocess.run(
-        ["git", "-C", str(repo), "rev-parse", "--show-toplevel"],
+def _clean_git_env() -> dict[str, str]:
+    return {k: v for k, v in os.environ.items() if k not in _GIT_OVERRIDE_VARS}
+
+
+def _run_git_clean(cwd: str, *args: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        ["git", "-C", cwd, *args],
+        env=_clean_git_env(),
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         check=False,
     )
+
+
+def _canonical_repo_info(repo: Path) -> tuple[str, str] | None:
+    top = _run_git_clean(str(repo), "rev-parse", "--show-toplevel")
     if top.returncode != 0 or not top.stdout.strip():
         return None
     toplevel = os.path.realpath(top.stdout.strip())
-    head = subprocess.run(
-        ["git", "-C", toplevel, "rev-parse", "--verify", "HEAD"],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-        check=False,
-    )
+    head = _run_git_clean(toplevel, "rev-parse", "--verify", "HEAD")
     head_sha = head.stdout.strip() if head.returncode == 0 and head.stdout.strip() else "UNBORN"
     return toplevel, head_sha
 
@@ -240,21 +272,52 @@ def stamp_path_for_repo(toplevel: str, stamp_dir: Path | None = None) -> Path:
     return base / f"{digest}.json"
 
 
+def compute_repo_diff_digest(toplevel: str) -> str:
+    """Hash working-tree status, diff, and untracked file metadata; empty string if clean."""
+    st = _run_git_clean(toplevel, "status", "--porcelain", "-uall")
+    if st.returncode != 0 or not st.stdout.strip():
+        return ""
+    df = _run_git_clean(toplevel, "diff", "--no-ext-diff", "HEAD", "--")
+    if df.returncode != 0:
+        df = _run_git_clean(toplevel, "diff", "--no-ext-diff", "--cached", "--")
+    hasher = hashlib.sha256()
+    hasher.update(st.stdout.encode("utf-8", errors="replace"))
+    hasher.update(b"\0")
+    hasher.update((df.stdout or "").encode("utf-8", errors="replace"))
+    hasher.update(b"\0")
+    base = Path(toplevel)
+    for line in sorted(st.stdout.splitlines()):
+        if not line.startswith("?? "):
+            continue
+        rel = line[3:].strip().strip('"')
+        fp = base / rel
+        if fp.is_file():
+            try:
+                stat = fp.stat()
+                hasher.update(f"{rel}:{stat.st_size}:{stat.st_mtime_ns}\n".encode("utf-8"))
+            except OSError:
+                continue
+    return hasher.hexdigest()[:24]
+
+
 def write_triage_stamp(
     repo: Path,
     routed_skills: list[dict[str, str]],
     stamp_dir: Path | None = None,
+    diff_digest: str | None = None,
 ) -> Path | None:
-    """Persist a fresh triage stamp bound to `(toplevel, head_sha)` for PreToolUse hook."""
+    """Persist a fresh triage stamp bound to `(toplevel, head_sha, diff_digest)`."""
     info = _canonical_repo_info(repo)
     if info is None:
         return None
     toplevel, head_sha = info
     dest = stamp_path_for_repo(toplevel, stamp_dir=stamp_dir)
     dest.parent.mkdir(parents=True, exist_ok=True)
+    use_digest = diff_digest if diff_digest is not None else compute_repo_diff_digest(toplevel)
     payload = {
         "repo": toplevel,
         "head_sha": head_sha,
+        "diff_digest": use_digest,
         "ts": time.time(),
         "routed_skills": [item["skill"] for item in routed_skills],
     }
@@ -392,6 +455,58 @@ def load_checklist_actions(checklist_path: Path | None = None) -> dict[str, str]
         if m:
             actions[m.group(1)] = m.group(2).strip()
     return actions
+
+
+def split_checklist_clauses(action_text: str) -> list[str]:
+    """Split dense checklist prose into atomic clauses on top-level `; ` and sentence `. `."""
+    clauses: list[str] = []
+    buf: list[str] = []
+    paren_depth = 0
+    in_backtick = False
+    n = len(action_text)
+    i = 0
+    while i < n:
+        ch = action_text[i]
+        if ch == "`":
+            in_backtick = not in_backtick
+            buf.append(ch)
+            i += 1
+            continue
+        if not in_backtick:
+            if ch == "(":
+                paren_depth += 1
+            elif ch == ")":
+                paren_depth = max(0, paren_depth - 1)
+            elif paren_depth == 0 and ch == ";" and i + 1 < n and action_text[i + 1] == " ":
+                part = "".join(buf).strip()
+                if part:
+                    clauses.append(part)
+                buf.clear()
+                i += 2
+                continue
+            elif paren_depth == 0 and ch == "." and i + 1 < n and action_text[i + 1] == " ":
+                cur_lower = ("".join(buf) + ".").lower()
+                j = i + 2
+                while j < n and action_text[j] == " ":
+                    j += 1
+                nxt = action_text[j] if j < n else ""
+                if (
+                    not cur_lower.endswith(_NON_SENTENCE_ABBREVS)
+                    and nxt
+                    and (nxt.isupper() or nxt in "`*")
+                ):
+                    part = "".join(buf).strip()
+                    if part:
+                        clauses.append(part)
+                    buf.clear()
+                    i = j
+                    continue
+        buf.append(ch)
+        i += 1
+    tail = "".join(buf).strip()
+    if tail:
+        clauses.append(tail)
+    return clauses
 
 
 def extract_triggered_checklist_actions(
@@ -607,6 +722,10 @@ def format_human_report_body(
     ]
     if not gates:
         lines.append("No high-risk diff triggers detected; run standard targeted unit tests.")
+        lines.append(
+            "Fast-Path Receipt (0 gates triggered): omit empty Gate Receipt table — "
+            "cite 1-line dynamic test stdout (X/Y OK) before commit."
+        )
         if not report["changed_files"]:
             lines.append(
                 "Note: 0 changed files detected; pass --base <rev> (e.g. HEAD~1) for "
@@ -629,7 +748,13 @@ def format_human_report_body(
             "Canonical Checklist Slice (from completion-gate-checklist.md — full-file read unnecessary):",
         ])
         for gid, action_text in slices.items():
-            lines.append(f"  - [{gid}] {action_text}")
+            clauses = split_checklist_clauses(action_text)
+            if len(clauses) <= 1:
+                lines.append(f"  - [{gid}] {action_text}")
+            else:
+                lines.append(f"  - [{gid}]")
+                for idx, clause in enumerate(clauses, 1):
+                    lines.append(f"      ({idx}) {clause}")
     lines.extend([
         "",
         "Mandatory Gate Receipt (fill Proof & Verdict before commit/done):",

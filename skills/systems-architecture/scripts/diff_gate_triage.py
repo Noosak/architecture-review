@@ -290,6 +290,7 @@ def analyze_repo(
     base: str | None = None,
     all_files: bool = False,
     query: str | None = None,
+    write_stamp: bool = True,
 ) -> dict[str, Any]:
     """Inspect repo diff + untracked files (or full repo when `all_files=True`)."""
     repo = repo.resolve()
@@ -696,12 +697,28 @@ def analyze_repo(
                 (fn, st, cl) for fn, st, cl, _cnt in iter_callable_defs(m_lines, t_lines, Path(rel).suffix.lower())
             ]
             added_nums_by_file[rel] = {ln for ln, _txt in added_by_file.get(rel, [])}
-    routed_skills = route_domain_skills(sorted(changed_files), added_by_file, ordered_gates, query=query)
+    masked_added: dict[str, list[tuple[int, str]]] = {}
+    for rel in sorted(changed_files):
+        if Path(rel).suffix.lower() in (CODE_EXTENSIONS | {".ps1", ".sh"}):
+            m_lines, _ = _get_masked(rel)
+            if m_lines:
+                masked_added[rel] = [
+                    (ln, m_lines[ln - 1])
+                    for ln, _raw in added_by_file.get(rel, [])
+                    if 1 <= ln <= len(m_lines)
+                ]
+    routed_skills = route_domain_skills(
+        sorted(changed_files),
+        added_by_file,
+        ordered_gates,
+        query=query,
+        masked_added_by_file=masked_added,
+    )
     disabled_routed = find_disabled_routed_plugins(routed_skills)
     paired_hints = find_paired_lifecycle_counterparts(callables_by_file, added_nums_by_file)
     kb_sources = resolve_knowledge_providers(repo, sorted(changed_files), added_by_file, query=query)
     checklist_slices = extract_triggered_checklist_actions(ordered_gates)
-    if base is None and not all_files and query is None:
+    if write_stamp and base is None and not all_files and query is None:
         write_triage_stamp(repo, routed_skills)
     return {
         "repo": repo.as_posix(),

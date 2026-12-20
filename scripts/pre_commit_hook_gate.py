@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""PreToolUse hook denying `git commit` until diff_gate_triage.py stamps current HEAD."""
+"""Multi-event hook gate (`PreToolUse`, `PostToolUse`, `Stop`) for diff triage."""
 
 from __future__ import annotations
 
@@ -15,15 +15,6 @@ from pathlib import Path
 
 STAMP_DIR_NAME = "agy_triage_stamps"
 STAMP_TTL_SECONDS = 1800
-_GIT_OVERRIDE_VARS = (
-    "GIT_DIR",
-    "GIT_WORK_TREE",
-    "GIT_INDEX_FILE",
-    "GIT_OBJECT_DIRECTORY",
-    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
-    "GIT_COMMON_DIR",
-    "GIT_PREFIX",
-)
 _GIT_COMMIT_RE = re.compile(r"\bgit(?:\.exe)?\b[^\r\n;&|]*\bcommit\b", re.IGNORECASE)
 _GIT_C_FLAG_RE = re.compile(r"""-C\s+(?:"([^"]+)"|'([^']+)'|(\S+))""")
 _SHELL_C_RE = re.compile(
@@ -42,23 +33,15 @@ _TRIAGE_SCRIPT = (
     / "scripts"
     / "diff_gate_triage.py"
 )
-
-
-def _clean_git_env() -> dict[str, str]:
-    """Strip inherited GIT_* hook overrides so subprocesses target their own repo."""
-    return {k: v for k, v in os.environ.items() if k not in _GIT_OVERRIDE_VARS}
-
-
-def _stamp_path(toplevel: str, stamp_dir: Path) -> Path:
-    norm = os.path.normcase(os.path.realpath(toplevel))
-    digest = hashlib.sha256(norm.encode("utf-8")).hexdigest()[:24]
-    return stamp_dir / f"{digest}.json"
+_TRIAGE_SCRIPTS_DIR = _TRIAGE_SCRIPT.parent
 
 
 def _repo_state(path: Path) -> tuple[str, str] | None:
+    _dgt, triage_router = _load_triage_modules()
+    env = triage_router._clean_git_env()
     top = subprocess.run(
         ["git", "-C", str(path), "rev-parse", "--show-toplevel"],
-        env=_clean_git_env(),
+        env=env,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
@@ -69,7 +52,7 @@ def _repo_state(path: Path) -> tuple[str, str] | None:
     toplevel = os.path.realpath(top.stdout.strip())
     head = subprocess.run(
         ["git", "-C", toplevel, "rev-parse", "--verify", "HEAD"],
-        env=_clean_git_env(),
+        env=env,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
@@ -80,9 +63,10 @@ def _repo_state(path: Path) -> tuple[str, str] | None:
 
 
 def _is_dirty(repo: Path) -> bool:
+    _dgt, triage_router = _load_triage_modules()
     dirty = subprocess.run(
         ["git", "-C", str(repo), "status", "--porcelain"],
-        env=_clean_git_env(),
+        env=triage_router._clean_git_env(),
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
@@ -250,13 +234,207 @@ def _resolve_target_repos(cmd: str, cwd: str) -> list[Path]:
     return targets
 
 
+def _stamp_path(toplevel: str, stamp_dir: Path) -> Path:
+    norm = os.path.normcase(os.path.realpath(toplevel))
+    digest = hashlib.sha256(norm.encode("utf-8")).hexdigest()[:24]
+    return stamp_dir / f"{digest}.json"
+
+
+def _load_triage_modules():
+    sdir = str(_TRIAGE_SCRIPTS_DIR)
+    if sdir not in sys.path:
+        sys.path.insert(0, sdir)
+    import _triage_skill_router  # noqa: E402
+    import diff_gate_triage  # noqa: E402
+
+    return diff_gate_triage, _triage_skill_router
+
+
+def _session_state_path(conv_id: str, stamp_dir: Path) -> Path:
+    digest = hashlib.sha256((conv_id or "default").encode("utf-8")).hexdigest()[:24]
+    return stamp_dir / f"session_edits_{digest}.json"
+
+
+def _load_json_dict(path: Path) -> dict:
+    if not path.is_file():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def _save_json_dict(path: Path, data: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path: str | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            newline="\n",
+            dir=path.parent,
+            prefix=f".{path.name}.",
+            delete=False,
+        ) as fh:
+            tmp_path = fh.name
+            fh.write(json.dumps(data, indent=2) + "\n")
+        os.replace(tmp_path, path)
+    except Exception:
+        if tmp_path is not None:
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
+        raise
+
+
+def _is_exploratory_only(changed_files: list[str]) -> bool:
+    if not changed_files:
+        return False
+    for raw in changed_files:
+        norm = raw.replace("\\", "/")
+        if not (norm.startswith(("sandbox/", "scratch/")) or "/sandbox/" in f"/{norm}"):
+            return False
+    return True
+
+
+def _handle_post_tool_use(
+    payload: dict,
+    *,
+    use_stamp_dir: Path,
+    use_exempt_root: Path,
+) -> dict:
+    tc = payload.get("toolCall") or {}
+    if tc.get("name") not in ("edit_file", "write_file") or payload.get("error"):
+        return {}
+    target_path = str((tc.get("args") or {}).get("Path") or "")
+    if not target_path:
+        return {}
+    artifact_dir = str(payload.get("artifactDirectoryPath") or "")
+    if artifact_dir and _is_under_dir(target_path, Path(artifact_dir)):
+        return {}
+    parent = Path(target_path).parent
+    if not parent.exists():
+        return {}
+    info = _repo_state(parent)
+    if info is None:
+        return {}
+    toplevel, _head_sha = info
+    if _is_under_dir(toplevel, use_exempt_root):
+        return {}
+    conv_id = str(payload.get("conversationId") or "default")
+    sess_path = _session_state_path(conv_id, use_stamp_dir)
+    data = _load_json_dict(sess_path)
+    repos = data.get("repos")
+    if not isinstance(repos, dict):
+        repos = {}
+    prev = repos.get(toplevel) if isinstance(repos.get(toplevel), dict) else {}
+    repos[toplevel] = {
+        "edited_ts": time.time(),
+        "nudged_digest": str(prev.get("nudged_digest") or ""),
+    }
+    data["repos"] = repos
+    _save_json_dict(sess_path, data)
+    return {}
+
+
+def _handle_stop(
+    payload: dict,
+    *,
+    use_stamp_dir: Path,
+    use_exempt_root: Path,
+) -> dict[str, str]:
+    if (
+        payload.get("terminationReason") != "NO_TOOL_CALL"
+        or bool(payload.get("continuationActive"))
+        or payload.get("fullyIdle") is False
+    ):
+        return {"decision": "allow"}
+    conv_id = str(payload.get("conversationId") or "default")
+    sess_path = _session_state_path(conv_id, use_stamp_dir)
+    data = _load_json_dict(sess_path)
+    repos = data.get("repos")
+    if not isinstance(repos, dict) or not repos:
+        return {"decision": "allow"}
+
+    diff_gate_triage, triage_router = _load_triage_modules()
+    now = time.time()
+    updated_repos: dict[str, dict] = {}
+    nudge_result: dict[str, str] | None = None
+
+    for toplevel, raw_entry in list(repos.items()):
+        entry = dict(raw_entry) if isinstance(raw_entry, dict) else {}
+        edited_ts = float(entry.get("edited_ts", 0.0))
+        repo_path = Path(toplevel)
+        if (
+            not (0.0 <= (now - edited_ts) <= STAMP_TTL_SECONDS)
+            or not repo_path.is_dir()
+            or _is_under_dir(toplevel, use_exempt_root)
+            or not _is_dirty(repo_path)
+        ):
+            continue
+        cur_digest = triage_router.compute_repo_diff_digest(toplevel)
+        if not cur_digest:
+            continue
+        updated_repos[toplevel] = entry
+        if nudge_result is not None or entry.get("nudged_digest") == cur_digest:
+            continue
+        stamp_data = _load_json_dict(_stamp_path(toplevel, use_stamp_dir))
+        if (
+            stamp_data
+            and (0.0 <= (now - float(stamp_data.get("ts", 0.0))) <= STAMP_TTL_SECONDS)
+            and stamp_data.get("diff_digest") == cur_digest
+        ):
+            entry["nudged_digest"] = cur_digest
+            continue
+        report = diff_gate_triage.analyze_repo(repo_path, write_stamp=False)
+        gates = report.get("triggered_gates") or {}
+        if _is_exploratory_only(report.get("changed_files") or []) or not gates:
+            # Never auto-write a head_sha-wide PreToolUse stamp here; track digest only.
+            entry["nudged_digest"] = cur_digest
+            continue
+        entry["nudged_digest"] = cur_digest
+        gate_list = ", ".join(sorted(gates.keys()))
+        ev_items: list[str] = []
+        for gid in sorted(gates.keys()):
+            for hit in gates[gid]:
+                ev_items.append(f"{gid}:{hit['evidence']}")
+                if len(ev_items) >= 3:
+                    break
+            if len(ev_items) >= 3:
+                break
+        ev_suffix = f" (e.g. {', '.join(ev_items)})" if ev_items else ""
+        nudge_result = {
+            "decision": "continue",
+            "reason": (
+                f"Uncommitted edits in {toplevel} triggered {len(gates)} completion gate(s) "
+                f"({gate_list}){ev_suffix} without a fresh diff_gate_triage run. "
+                f'Run: python -B "{_TRIAGE_SCRIPT}" --repo "{toplevel}" '
+                "and resolve or verify the triggered items before finishing this turn."
+            ),
+        }
+
+    data["repos"] = updated_repos
+    _save_json_dict(sess_path, data)
+    return nudge_result if nudge_result is not None else {"decision": "allow"}
+
+
 def evaluate_hook_payload(
     payload: dict,
     *,
     stamp_dir: Path | None = None,
     exempt_temp_root: Path | None = None,
 ) -> dict[str, str]:
-    """Return PreToolUse decision dict (`allow` or `deny`)."""
+    """Return hook decision dict for `PreToolUse`, `PostToolUse`, or `Stop`."""
+    event = str(payload.get("hookEventName") or "PreToolUse")
+    use_stamp_dir = stamp_dir if stamp_dir is not None else (Path(tempfile.gettempdir()) / STAMP_DIR_NAME)
+    use_exempt_root = exempt_temp_root if exempt_temp_root is not None else Path(tempfile.gettempdir())
+    if event == "PostToolUse":
+        return _handle_post_tool_use(payload, use_stamp_dir=use_stamp_dir, use_exempt_root=use_exempt_root)
+    if event == "Stop":
+        return _handle_stop(payload, use_stamp_dir=use_stamp_dir, use_exempt_root=use_exempt_root)
+
     tc = payload.get("toolCall") or {}
     if tc.get("name") != "run_command":
         return {"decision": "allow"}
@@ -265,8 +443,6 @@ def evaluate_hook_payload(
         return {"decision": "allow"}
 
     cwd = str(payload.get("cwd") or "")
-    use_stamp_dir = stamp_dir if stamp_dir is not None else (Path(tempfile.gettempdir()) / STAMP_DIR_NAME)
-    use_exempt_root = exempt_temp_root if exempt_temp_root is not None else Path(tempfile.gettempdir())
     now = time.time()
     seen_tops: set[str] = set()
 
@@ -288,7 +464,7 @@ def evaluate_hook_payload(
                 data = json.loads(sp.read_text(encoding="utf-8"))
                 valid = (
                     data.get("head_sha") == head_sha
-                    and (now - float(data.get("ts", 0.0))) <= STAMP_TTL_SECONDS
+                    and (0.0 <= (now - float(data.get("ts", 0.0))) <= STAMP_TTL_SECONDS)
                 )
             except Exception:
                 valid = False
@@ -305,13 +481,14 @@ def evaluate_hook_payload(
 
 
 def main() -> int:
+    payload: dict = {}
     try:
         raw = sys.stdin.read()
         payload = json.loads(raw) if raw.strip() else {}
+        print(json.dumps(evaluate_hook_payload(payload)))
     except Exception:
-        print(json.dumps({"decision": "allow"}))
-        return 0
-    print(json.dumps(evaluate_hook_payload(payload)))
+        event = str(payload.get("hookEventName") or "PreToolUse") if isinstance(payload, dict) else "PreToolUse"
+        print(json.dumps({} if event == "PostToolUse" else {"decision": "allow"}))
     return 0
 
 
