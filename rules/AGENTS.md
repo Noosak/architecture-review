@@ -19,4 +19,5 @@
 ## 3. Mandatory Pre-Commit Triage & Gate Receipt
 
 - `IF` code, manifests, specs, scripts, or tests change -> `MUST` run `python3`/`python -B "<systems-architecture-skill-dir>/scripts/diff_gate_triage.py" --repo <repo>` **before** `git commit` (enforced by `hooks.json`).
-- `MUST` `read_file` every `Required Domain Skill` and `Paired Lifecycle Counterpart` emitted by `diff_gate_triage.py`, verify triggered `CG-*` gates in `completion-gate-checklist.md`, and emit **`Mandatory Gate Receipt`** (`| Gate | Verdict | Command / file:line Proof |`).
+- For `<=1` `Required Domain Skill` and `<4` files, `read_file` the skill + `Paired Lifecycle Counterpart` inline and verify triggered `CG-*` slices from `completion-gate-checklist.md`.
+  For `>=2` routed skills or `>=4` files, `MUST` delegate full `SKILL.md` + counterpart + checklist audit to a read-only `gate-auditor`/`research` subagent returning `file:line` proofs, then emit **`Mandatory Gate Receipt`**. If triage flags a disabled plugin, surface its `customization://<dir>` link instead of guessing.

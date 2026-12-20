@@ -34,6 +34,8 @@ from _code_masker import (  # noqa: E402
     is_test_path,
 )
 from _triage_skill_router import (  # noqa: E402
+    extract_triggered_checklist_actions,
+    find_disabled_routed_plugins,
     find_paired_lifecycle_counterparts,
     format_human_report_body,
     resolve_knowledge_providers,
@@ -695,17 +697,21 @@ def analyze_repo(
             ]
             added_nums_by_file[rel] = {ln for ln, _txt in added_by_file.get(rel, [])}
     routed_skills = route_domain_skills(sorted(changed_files), added_by_file, ordered_gates, query=query)
+    disabled_routed = find_disabled_routed_plugins(routed_skills)
     paired_hints = find_paired_lifecycle_counterparts(callables_by_file, added_nums_by_file)
     kb_sources = resolve_knowledge_providers(repo, sorted(changed_files), added_by_file, query=query)
+    checklist_slices = extract_triggered_checklist_actions(ordered_gates)
     if base is None and not all_files and query is None:
         write_triage_stamp(repo, routed_skills)
     return {
         "repo": repo.as_posix(),
         "changed_files": sorted(changed_files),
         "routed_skills": routed_skills,
+        "disabled_routed_plugins": disabled_routed,
         "paired_lifecycle_hints": paired_hints,
         "knowledge_sources": kb_sources,
         "triggered_gates": ordered_gates,
+        "triggered_checklist_actions": checklist_slices,
     }
 
 

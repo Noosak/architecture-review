@@ -173,6 +173,110 @@ class PreCommitHookAndRouterTest(unittest.TestCase):
             self.assertEqual(denied["decision"], "deny")
             self.assertIn("child", denied["reason"])
 
+    def test_simulation_testing_precision_and_checklist_slice_and_disabled_plugin_wakeup(self) -> None:
+        # Positive case A: tests/ file with FSM signal routes simulation-testing.
+        fsm_skills = {
+            s["skill"]
+            for s in _triage_skill_router.route_domain_skills(
+                ["tests/test_motor_fsm.py"],
+                {"tests/test_motor_fsm.py": [(1, "def test_step(): assert step_fsm(0) == 1")]},
+                {},
+            )
+        }
+        self.assertIn("simulation-testing", fsm_skills)
+
+        # Benign near-miss control B: ordinary unit test + unrelated doc mentioning fsm do NOT route.
+        cli_skills = {
+            s["skill"]
+            for s in _triage_skill_router.route_domain_skills(
+                ["tests/test_cli_parser.py", "docs/notes.md"],
+                {
+                    "tests/test_cli_parser.py": [(1, 'self.assertEqual(parse_kv("a=1"), {"a": "1"})')],
+                    "docs/notes.md": [(1, "mentions fsm and pwm in prose")],
+                },
+                {},
+            )
+        }
+        self.assertNotIn("simulation-testing", cli_skills)
+
+        # Checklist slice extraction populates inline CG-11 (and preserves pipe inside CG-17).
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "repo"
+            repo.mkdir()
+            _git(repo, "init", "-b", "main")
+            _git(repo, "config", "user.name", "Test")
+            _git(repo, "config", "user.email", "t@example.com")
+            _git(repo, "commit", "--allow-empty", "-m", "base")
+            (repo / "src").mkdir()
+            (repo / "src" / "clk.py").write_text(
+                "import time\nnow = time.time()\n",
+                encoding="utf-8",
+                newline="\n",
+            )
+            report = diff_gate_triage.analyze_repo(repo)
+            self.assertIn("CG-11", report["triggered_checklist_actions"])
+            self.assertIn("local monotonic clocks", report["triggered_checklist_actions"]["CG-11"])
+            cg17 = _triage_skill_router.extract_triggered_checklist_actions({"CG-17": []})
+            self.assertIn('Workspace: "share"|"branch"', cg17["CG-17"])
+            human = diff_gate_triage.format_human_report(report)
+            self.assertIn("Canonical Checklist Slice", human)
+
+            # Disabled-plugin wakeup via plugin.json "disabled": true and config.json overrides.
+            plugins_root = Path(tmp) / "plugins"
+            cfg_path = Path(tmp) / "config.json"
+            edr = plugins_root / "embedded-debug-re"
+            skill_dir = edr / "skills" / "embedded-usb-debug"
+            skill_dir.mkdir(parents=True)
+            (edr / "plugin.json").write_text(
+                '{"name": "embedded-debug-re", "disabled": true}\n',
+                encoding="utf-8",
+                newline="\n",
+            )
+            (skill_dir / "SKILL.md").write_text(
+                "---\nname: embedded-usb-debug\ndescription: usb\n---\n",
+                encoding="utf-8",
+                newline="\n",
+            )
+            routed = [{"skill": "embedded-usb-debug", "evidence": "src/usb.c"}]
+            disabled = _triage_skill_router.find_disabled_routed_plugins(routed, plugins_root=plugins_root)
+            self.assertEqual(
+                disabled,
+                [{"skill": "embedded-usb-debug", "plugin": "embedded-debug-re", "link": "customization://embedded-debug-re"}],
+            )
+            # config.json enabled=true overrides plugin.json disabled=true.
+            cfg_path.write_text(
+                json.dumps({"plugins": {"embedded-debug-re": {"enabled": True}}}),
+                encoding="utf-8",
+                newline="\n",
+            )
+            self.assertEqual(
+                _triage_skill_router.find_disabled_routed_plugins(routed, plugins_root=plugins_root),
+                [],
+            )
+            # config.json enabled=false disables an otherwise enabled plugin.json.
+            (edr / "plugin.json").write_text(
+                '{"name": "embedded-debug-re"}\n',
+                encoding="utf-8",
+                newline="\n",
+            )
+            cfg_path.write_text(
+                json.dumps({"plugins": {"embedded-debug-re": {"enabled": False}}}),
+                encoding="utf-8",
+                newline="\n",
+            )
+            self.assertEqual(
+                _triage_skill_router.find_disabled_routed_plugins(routed, plugins_root=plugins_root),
+                [{"skill": "embedded-usb-debug", "plugin": "embedded-debug-re", "link": "customization://embedded-debug-re"}],
+            )
+            lines = _triage_skill_router.format_routing_and_kb_lines(
+                {"routed_skills": routed, "changed_files": ["a", "b", "c", "d"], "disabled_routed_plugins": disabled}
+            )
+            self.assertTrue(any(">=4 files" in ln for ln in lines), lines)
+            self.assertTrue(
+                any("[embedded-debug-re](customization://embedded-debug-re)" in ln for ln in lines),
+                lines,
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

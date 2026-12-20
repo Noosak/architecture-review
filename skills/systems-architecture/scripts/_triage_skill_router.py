@@ -19,9 +19,20 @@ _BENCH_CONTENT_RE = re.compile(
     re.IGNORECASE,
 )
 _BENCH_PATH_RE = re.compile(r"(?:bench|perf|throughput)", re.IGNORECASE)
-_HIL_OR_TEST_PATH_RE = re.compile(
-    r"(?:^|/)(?:tests?|live[-_]bench|hil|hw[-_]test|bench[-_]live|sim|cosim)/", re.IGNORECASE
+_HIL_OR_SIM_PATH_RE = re.compile(
+    r"(?:^|/)(?:live[-_]bench|hil|hw[-_]test|bench[-_]live|sim|cosim)/", re.IGNORECASE
 )
+_TEST_DIR_PATH_RE = re.compile(r"(?:^|/)tests?/", re.IGNORECASE)
+_SIM_OR_HIL_SIGNAL_RE = re.compile(
+    r"\b(?:fsm|state[-_]?machine|step_fsm|fault[-_]?inject\w*|fuzz\w*|miri|loom|proptest|"
+    r"qemu|native_sim|twister|hil|sil|cosim|plant[-_]?model|closed[-_]?loop|"
+    r"reset[-_]?cause|brown[-_]?out|jtag_step|swd|openocd|foc|bldc|pwm)\b",
+    re.IGNORECASE,
+)
+DEFAULT_CHECKLIST_PATH = (
+    Path(__file__).resolve().parent.parent / "references" / "completion-gate-checklist.md"
+)
+_CHECKLIST_ROW_RE = re.compile(r"^\|\s*`(CG-\d{2})`\s*\|\s*[^|]+\|\s*(.+?)\s*\|$")
 _DEBUG_PROTO_RE = re.compile(
     r"(?<![a-z0-9])(?:swd|jtag|swdio|swclk|dpidr|dpacc|apacc|dapabort|adiv5|adiv6|rvdm|dtmcs|sbcs|progbuf|cmsis[-_]?dap|usbip|winusb|tinyusb|openocd|wMaxPacketSize|bulk.*zlp)(?![a-z0-9])",
     re.IGNORECASE,
@@ -108,6 +119,8 @@ def route_domain_skills(
             _want("benchmark-checklist", ev)
         if _DEBUG_PROTO_RE.search(q):
             _want("embedded-usb-debug", ev)
+        if _SIM_OR_HIL_SIGNAL_RE.search(q):
+            _want("simulation-testing", ev)
         if _ESP_IDF_RE.search(q) or _ESP_QUERY_RE.search(q):
             _want("esp-idf-dev", ev)
         if _FREERTOS_RE.search(q) or re.search(r"(?<![a-z0-9])freertos(?![a-z0-9])", ql):
@@ -137,7 +150,9 @@ def route_domain_skills(
         if suffix == ".smt2" or _SMT_Z3_RE.search(added_text):
             _want("formal-verification", norm)
             _want("smt-proof-z3", norm)
-        if _HIL_OR_TEST_PATH_RE.search(norm):
+        if _HIL_OR_SIM_PATH_RE.search(norm) or (
+            _TEST_DIR_PATH_RE.search(norm) and _SIM_OR_HIL_SIGNAL_RE.search(added_text)
+        ):
             _want("simulation-testing", norm)
         if _BENCH_PATH_RE.search(norm) or _BENCH_CONTENT_RE.search(added_text):
             _want("benchmark-checklist", norm)
@@ -350,6 +365,78 @@ def _load_provider_entries(repo: Path, plugins_root: Path, is_enabled: Any) -> l
     return entries
 
 
+def _is_plugin_enabled(plugins_root: Path, name: str, enabled_map: dict[str, bool]) -> bool:
+    if not (plugins_root / name).is_dir():
+        return False
+    if name in enabled_map:
+        return enabled_map[name]
+    manifest = plugins_root / name / "plugin.json"
+    if manifest.is_file():
+        try:
+            data = json.loads(manifest.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return True
+        if isinstance(data, dict) and data.get("disabled") is True:
+            return False
+    return True
+
+
+def load_checklist_actions(checklist_path: Path | None = None) -> dict[str, str]:
+    """Parse canonical `CG-*` Required Action & Proof clauses from completion-gate-checklist.md."""
+    path = checklist_path if checklist_path is not None else DEFAULT_CHECKLIST_PATH
+    if not path.is_file():
+        return {}
+    actions: dict[str, str] = {}
+    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        m = _CHECKLIST_ROW_RE.match(line.strip())
+        if m:
+            actions[m.group(1)] = m.group(2).strip()
+    return actions
+
+
+def extract_triggered_checklist_actions(
+    triggered_gates: dict[str, Any],
+    checklist_path: Path | None = None,
+) -> dict[str, str]:
+    """Return canonical checklist clauses strictly for triggered gate IDs."""
+    if not triggered_gates:
+        return {}
+    actions = load_checklist_actions(checklist_path=checklist_path)
+    return {gid: actions[gid] for gid in triggered_gates if gid in actions}
+
+
+def find_disabled_routed_plugins(
+    routed_skills: list[dict[str, str]],
+    plugins_root: Path | None = None,
+) -> list[dict[str, str]]:
+    """Flag routed skills whose owning plugin is currently disabled on disk or in config.json."""
+    if not routed_skills:
+        return []
+    p_root = plugins_root.resolve() if plugins_root is not None else _default_plugins_root()
+    if not p_root.is_dir():
+        return []
+    enabled_map = _load_plugin_enabled_map(p_root)
+    skill_to_plugins: dict[str, list[str]] = {}
+    for child in sorted(p_root.iterdir()):
+        if not child.is_dir():
+            continue
+        for skill_md in sorted(child.glob("skills/*/SKILL.md")):
+            skill_to_plugins.setdefault(skill_md.parent.name, []).append(child.name)
+    disabled: list[dict[str, str]] = []
+    seen: set[tuple[str, str]] = set()
+    for item in routed_skills:
+        skill = item["skill"]
+        owners = skill_to_plugins.get(skill, [])
+        if not owners or any(_is_plugin_enabled(p_root, o, enabled_map) for o in owners):
+            continue
+        owner = owners[0]
+        key = (owner, skill)
+        if key not in seen:
+            seen.add(key)
+            disabled.append({"skill": skill, "plugin": owner, "link": f"customization://{owner}"})
+    return disabled
+
+
 def resolve_knowledge_providers(
     repo: Path,
     changed_files: list[str],
@@ -363,7 +450,7 @@ def resolve_knowledge_providers(
     enabled_map = _load_plugin_enabled_map(p_root)
 
     def _is_enabled(name: str) -> bool:
-        return (p_root / name).is_dir() and enabled_map.get(name, True) is not False
+        return _is_plugin_enabled(p_root, name, enabled_map)
 
     entries = _load_provider_entries(repo, p_root, _is_enabled)
     if not entries:
@@ -451,11 +538,29 @@ def format_routing_and_kb_lines(report: dict[str, Any]) -> list[str]:
     """Render routed skills, paired lifecycle hints, and zero-hop knowledge sources."""
     lines: list[str] = []
     routed = report.get("routed_skills") or []
+    changed_count = len(report.get("changed_files") or [])
     if routed:
         lines.append("")
-        lines.append("Required Domain Skills to Read (read_file before judging/committing):")
+        if len(routed) >= 2 or changed_count >= 4:
+            lines.append(
+                "Required Domain Skills to Read "
+                "(delegate >=2 skills or >=4 files to isolated gate-auditor subagent before committing):"
+            )
+        else:
+            lines.append("Required Domain Skills to Read (read_file before judging/committing):")
         for item in routed:
             lines.append(f"  - `{item['skill']}` ({item['evidence']})")
+    disabled_plugins = report.get("disabled_routed_plugins") or []
+    if disabled_plugins:
+        lines.append("")
+        lines.append(
+            "Disabled Domain Plugins Needed "
+            "(ask user to enable live — do NOT guess unmounted rules):"
+        )
+        for item in disabled_plugins:
+            lines.append(
+                f"  - [{item['plugin']}]({item['link']}) required for `{item['skill']}`"
+            )
     paired = report.get("paired_lifecycle_hints") or []
     if paired:
         lines.append("")
@@ -517,6 +622,14 @@ def format_human_report_body(
     for gid in gates:
         if gid in gate_pass_criteria:
             lines.append(f"  - [{gid}] {gate_pass_criteria[gid]}")
+    slices = report.get("triggered_checklist_actions") or {}
+    if slices:
+        lines.extend([
+            "",
+            "Canonical Checklist Slice (from completion-gate-checklist.md — full-file read unnecessary):",
+        ])
+        for gid, action_text in slices.items():
+            lines.append(f"  - [{gid}] {action_text}")
     lines.extend([
         "",
         "Mandatory Gate Receipt (fill Proof & Verdict before commit/done):",

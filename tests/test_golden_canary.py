@@ -297,6 +297,12 @@ class GoldenCanaryTest(unittest.TestCase):
                 {},
                 f"unexpected false positives: {json.dumps(report['triggered_gates'], indent=2)}",
             )
+            benign_skills = {item["skill"] for item in report["routed_skills"]}
+            self.assertNotIn(
+                "simulation-testing",
+                benign_skills,
+                f"benign unit tests must not route simulation-testing: {benign_skills}",
+            )
 
 
 if __name__ == "__main__":

@@ -8,6 +8,7 @@ A portable AI coding agent plugin (Agent Skills / Antigravity compatible) bundli
 - `blast-radius`: Cross-module impact analysis with a 5-level real-code proof ladder.
 - `benchmark-checklist`: 7-question performance measurement vetting.
 - `show-me-your-work`: Append-only atomic TSV decision trail (`scripts/log.py` + `scripts/log.sh`).
+- `agents/gate-auditor.md`: Isolated clean-context read-only subagent for multi-skill pre-commit `CG-01`..`CG-18` verification.
 - `rules/AGENTS.md`: Compact routing policy, Plan-Handoff Gate survivability, Two-Track Evidence Standard, Top-6 diff locks with mandatory Gate Receipt, and lifecycle chains.
 - `CONTRIBUTING.md` & `scripts/verify_plugin.py`: Enforced bloat/LF budgets, self-tests (`tests/`), cross-plugin sanitization check, and `.githooks/pre-commit` hook setup (`--install-hooks`).
 
