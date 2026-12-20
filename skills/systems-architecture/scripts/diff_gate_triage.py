@@ -45,10 +45,12 @@ from _triage_lang_checks import (  # noqa: E402
     is_guard_applicable,
     iter_callable_defs,
     ps1_script_defects,
+    py_script_defects,
     py_silent_except_line,
     rust_discard_hit,
     script_compiler_loop_defects,
     summarize_gate_receipt_evidence,
+    test_wildcard_teardown_defects,
 )
 
 CODE_EXTENSIONS = {
@@ -498,6 +500,14 @@ def analyze_repo(
         if suffix in {".ps1", ".sh"} and lines:
             for cc_ln, cc_reason in script_compiler_loop_defects(rel, lines):
                 _add("CG-17", cc_reason, f"{rel}:{cc_ln}")
+        if suffix == ".py" and lines:
+            for py_gid, py_ln, py_reason in py_script_defects(rel, lines, masked_lines):
+                if not effective_base or py_ln in added_line_nums:
+                    _add(py_gid, py_reason, f"{rel}:{py_ln}")
+        if suffix in {".py", ".ps1", ".sh"} and lines:
+            for wt_ln, wt_reason in test_wildcard_teardown_defects(rel, lines):
+                if not effective_base or wt_ln in added_line_nums:
+                    _add("CG-18", wt_reason, f"{rel}:{wt_ln}")
 
         if (
             "/formal/" in f"/{rel}"

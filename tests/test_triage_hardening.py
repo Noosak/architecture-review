@@ -466,6 +466,133 @@ class TriageHardeningTest(unittest.TestCase):
                 cg17,
             )
 
+    def test_py_popen_wait_without_communicate_triggers_cg17(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            _init_repo(repo)
+            (repo / "tools").mkdir()
+            _git(repo, "add", "-A")
+            _git(repo, "commit", "--allow-empty", "-m", "base")
+
+            (repo / "tools" / "bad_pipe.py").write_text(
+                "import subprocess\n"
+                "def run(cmd):\n"
+                "    p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)\n"
+                "    p.terminate()\n"
+                "    p.wait(timeout=4)\n",
+                encoding="utf-8",
+            )
+            (repo / "tools" / "good_comm.py").write_text(
+                "import subprocess\n"
+                "def run(cmd):\n"
+                "    p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)\n"
+                "    p.terminate()\n"
+                "    out, err = p.communicate(timeout=4)\n"
+                "    return out, err\n",
+                encoding="utf-8",
+            )
+            (repo / "tools" / "good_nopipe.py").write_text(
+                "import subprocess\n"
+                "def run(cmd):\n"
+                "    p = subprocess.Popen(cmd)\n"
+                "    return p.wait(timeout=4)\n",
+                encoding="utf-8",
+            )
+            gates = json.loads(_run_triage(repo, "--json").stdout)["triggered_gates"]
+            cg17 = gates.get("CG-17", [])
+            self.assertTrue(
+                any(h["evidence"] == "tools/bad_pipe.py:5" and "pipe deadlock" in h["reason"] for h in cg17),
+                cg17,
+            )
+            self.assertFalse(any("good_comm.py" in h["evidence"] for h in cg17), cg17)
+            self.assertFalse(any("good_nopipe.py" in h["evidence"] for h in cg17), cg17)
+
+    def test_wildcard_teardown_triggers_cg18_only_in_test_or_bench_scripts(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            _init_repo(repo)
+            (repo / "tools" / "live-bench").mkdir(parents=True)
+            (repo / "tests").mkdir()
+            (repo / "tools" / "ops").mkdir(parents=True)
+            _git(repo, "add", "-A")
+            _git(repo, "commit", "--allow-empty", "-m", "base")
+
+            bad_detach_arg = '"usbip-detach", ' + '"all"'
+            bad_kill_cmd = "kill" + "all mydaemon"
+            bad_taskkill = "task" + "kill /im demo.exe"
+            (repo / "tools" / "live-bench" / "verify_probe.py").write_text(
+                f"def cleanup(run):\n    run({bad_detach_arg})\n    run('usbip-detach', str(2))\n",
+                encoding="utf-8",
+            )
+            (repo / "tests" / "reset_env.sh").write_text(
+                f"#!/bin/sh\n{bad_kill_cmd}\n{bad_taskkill}\n",
+                encoding="utf-8",
+            )
+            (repo / "tools" / "ops" / "admin.sh").write_text(
+                f"#!/bin/sh\n{bad_kill_cmd}\n",
+                encoding="utf-8",
+            )
+            gates = json.loads(_run_triage(repo, "--json").stdout)["triggered_gates"]
+            cg18 = gates.get("CG-18", [])
+            self.assertTrue(
+                any(h["evidence"] == "tools/live-bench/verify_probe.py:2" and "wildcard" in h["reason"] for h in cg18),
+                cg18,
+            )
+            self.assertFalse(any(h["evidence"] == "tools/live-bench/verify_probe.py:3" for h in cg18), cg18)
+            self.assertTrue(any(h["evidence"] == "tests/reset_env.sh:2" for h in cg18), cg18)
+            self.assertTrue(any(h["evidence"] == "tests/reset_env.sh:3" for h in cg18), cg18)
+            self.assertFalse(any("tools/ops/admin.sh" in h["evidence"] for h in cg18), cg18)
+
+    def test_ps1_value_returning_fn_uncaptured_cli_triggers_cg17(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            _init_repo(repo)
+            (repo / "tools").mkdir()
+            _git(repo, "add", "-A")
+            _git(repo, "commit", "--allow-empty", "-m", "base")
+
+            (repo / "tools" / "gates.ps1").write_text(
+                "\n".join([
+                    "function Invoke-BadBlock {",
+                    "    cargo test --workspace",
+                    "    return $LASTEXITCODE",
+                    "}",
+                    "function Invoke-GoodBlock {",
+                    "    cargo test --workspace | Out-Host",
+                    "    $x = git status -sb",
+                    "    return $LASTEXITCODE",
+                    "}",
+                    "function Invoke-VoidStep {",
+                    "    cargo test --workspace",
+                    "}",
+                    "function Invoke-StdErrOnly {",
+                    "    & $runner --flag 2>&1",
+                    "    return $LASTEXITCODE",
+                    "}",
+                    "function Invoke-MultilineOk {",
+                    "    cargo test `",
+                    "        --locked | Out-Host",
+                    "    return $LASTEXITCODE",
+                    "}",
+                ]) + "\n",
+                encoding="utf-8",
+            )
+            gates = json.loads(_run_triage(repo, "--json").stdout)["triggered_gates"]
+            cg17 = gates.get("CG-17", [])
+            self.assertTrue(
+                any(h["evidence"] == "tools/gates.ps1:2" and "pollutes return pipeline" in h["reason"] for h in cg17),
+                cg17,
+            )
+            self.assertTrue(
+                any(h["evidence"] == "tools/gates.ps1:14" and "pollutes return pipeline" in h["reason"] for h in cg17),
+                cg17,
+            )
+            for clean_ln in ("6", "7", "11", "18"):
+                self.assertFalse(
+                    any(h["evidence"] == f"tools/gates.ps1:{clean_ln}" for h in cg17),
+                    cg17,
+                )
+
 
 if __name__ == "__main__":
     unittest.main()

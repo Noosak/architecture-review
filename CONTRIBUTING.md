@@ -13,3 +13,5 @@ Maintain high signal-to-noise ratio and zero drift across skills, rules, and hel
    - Enable the tracked hook once after cloning:
      `python -B scripts/verify_plugin.py --install-hooks`
    - Run `python -B scripts/verify_plugin.py` cleanly (`VERIFY PASSED`, `0` skipped tests, `0` sanitization findings) before committing or pushing.
+5. **Routing-First & Spec-Anchored Authoring**:
+   - Route domain, language, benchmark, and test-harness rules to their dedicated domain skills instead of expanding core architecture gates; never generalize a single transport/OS variant across a multi-variant specification without citing the spec section per variant.
