@@ -16,8 +16,9 @@ SCRIPTS_DIR = str(TRIAGE_PY.parent)
 if SCRIPTS_DIR not in sys.path:
     sys.path.insert(0, SCRIPTS_DIR)
 
-from _code_masker import classify_and_mask_lines  # noqa: E402
+from _code_masker import classify_and_mask_lines, is_test_path  # noqa: E402
 from _triage_lang_checks import iter_callable_defs  # noqa: E402
+from diff_gate_triage import format_human_report  # noqa: E402
 
 
 def _git(repo: Path, *args: str) -> None:
@@ -310,6 +311,60 @@ class TriageHardeningTest(unittest.TestCase):
             dup_hits = [h for h in cg02 if "shared_calc_hash" in h["reason"]]
             self.assertEqual(len(dup_hits), 1, dup_hits)
             self.assertEqual(dup_hits[0]["evidence"], "src/alpha_dup.c:1 vs src/beta_dup.c:1")
+
+    def test_is_test_path_recognizes_extracted_test_submodules(self) -> None:
+        self.assertTrue(is_test_path("foo/src/bar/tests.rs"))
+        self.assertTrue(is_test_path("foo/src/bar/test.rs"))
+        self.assertTrue(is_test_path("foo/src/bar_test_support.rs"))
+        self.assertFalse(is_test_path("foo/src/contest.rs"))
+        self.assertFalse(is_test_path("foo/src/latest_state.rs"))
+
+    def test_ps1_join_path_array_and_unguarded_posix_src_detection(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            _init_repo(repo)
+            (repo / "scripts").mkdir()
+            _git(repo, "add", "-A")
+            _git(repo, "commit", "--allow-empty", "-m", "base")
+
+            (repo / "scripts" / "bad.ps1").write_text(
+                "$p = (Join-Path $dir 'a.c','b.c')\n"
+                "$s = 'transport/net_pal_posix.c'\n"
+                "# (Join-Path $dir 'comment_a.c','comment_b.c')\n",
+                encoding="utf-8",
+            )
+            (repo / "scripts" / "good.ps1").write_text(
+                "$srcs = @('a.c','b.c') | ForEach-Object { Join-Path $dir $_ }\n"
+                "$pair = @((Join-Path $dir 'a.c'), (Join-Path $dir 'b.c'))\n"
+                "if (-not $IsWindows) { $srcs += 'transport/net_pal_posix.c' }\n",
+                encoding="utf-8",
+            )
+            gates = json.loads(_run_triage(repo, "--json").stdout)["triggered_gates"]
+            cg17 = gates.get("CG-17", [])
+            self.assertTrue(any(h["evidence"] == "scripts/bad.ps1:1" and "Join-Path" in h["reason"] for h in cg17), cg17)
+            self.assertTrue(any(h["evidence"] == "scripts/bad.ps1:2" and "_posix.c" in h["reason"] for h in cg17), cg17)
+            self.assertFalse(any(h["evidence"] == "scripts/bad.ps1:3" for h in cg17), cg17)
+            self.assertFalse(any(h["evidence"].startswith("scripts/good.ps1:") for h in cg17), cg17)
+
+    def test_cg17_receipt_keeps_touched_ps1_and_sh_visible(self) -> None:
+        report = {
+            "repo": "/tmp/demo",
+            "changed_files": ["ci.yml", "a.c", "b.c", "run.ps1", "run.sh"],
+            "triggered_gates": {
+                "CG-17": [
+                    {"reason": "CI modified", "evidence": ".gitea/workflows/ci.yml"},
+                    {"reason": "ifdef branch", "evidence": "src/a.c:10"},
+                    {"reason": "ifdef branch", "evidence": "src/b.c:20"},
+                    {"reason": "script modified", "evidence": "tests/run.ps1"},
+                    {"reason": "script modified", "evidence": "tools/run.sh"},
+                ],
+            },
+        }
+        rendered = format_human_report(report)
+        receipt_line = next(ln for ln in rendered.splitlines() if ln.startswith("| CG-17 |"))
+        self.assertIn(".gitea/workflows/ci.yml", receipt_line)
+        self.assertIn("tests/run.ps1", receipt_line)
+        self.assertIn("tools/run.sh", receipt_line)
 
 
 if __name__ == "__main__":

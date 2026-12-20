@@ -377,3 +377,118 @@ def are_sibling_backend_peers(rel_a: str, rel_b: str) -> bool:
     if prefix.endswith(_BACKEND_PREFIX_ENDS) or prefix in {"pal", "osal", "hal", "backend", "driver", "port"}:
         return True
     return len(suf_a) == 1 and len(suf_b) == 1 and suf_a[0] in _BACKEND_TOKENS and suf_b[0] in _BACKEND_TOKENS
+
+
+_PS1_JOIN_PATH_ARRAY_RE = re.compile(
+    r"\bJoin-Path\s+(?:-[A-Za-z]+\s+\S+\s+)*"
+    r"(?:\$(?:[A-Za-z_][A-Za-z0-9_]*:)?[A-Za-z0-9_]+|'[^']*'|\"[^\"]*\"|\([^)]+\))\s+"
+    r"(?:'[^']*'|\"[^\"]*\"|\$(?:[A-Za-z_][A-Za-z0-9_]*:)?[A-Za-z0-9_]+)\s*,",
+    re.IGNORECASE,
+)
+_PS1_POSIX_SRC_RE = re.compile(r"[A-Za-z0-9_./\\-]*_posix\.c\b", re.IGNORECASE)
+_PS1_OS_GUARD_RE = re.compile(
+    r"(?:\$IsLinux\b|\$IsMacOS\b|\$IsWindows\b|\bOS\s*-eq\s*['\"]Windows_NT['\"]|\bwsl(?:\.exe)?\b)",
+    re.IGNORECASE,
+)
+_CG17_RUNTIME_EXTS = (".ps1", ".sh", ".py", ".yml", ".yaml", ".cmake")
+
+
+def _strip_ps1_line_comment(line: str) -> str:
+    """Drop an unquoted PowerShell `#` line comment while keeping quote contents intact."""
+    in_sq = False
+    in_dq = False
+    i = 0
+    n = len(line)
+    while i < n:
+        ch = line[i]
+        if in_sq:
+            if ch == "'":
+                if i + 1 < n and line[i + 1] == "'":
+                    i += 2
+                    continue
+                in_sq = False
+        elif in_dq:
+            if ch == "`" and i + 1 < n:
+                i += 2
+                continue
+            if ch == '"':
+                in_dq = False
+        else:
+            if ch == "#":
+                return line[:i]
+            if ch == "'":
+                in_sq = True
+            elif ch == '"':
+                in_dq = True
+        i += 1
+    return line
+
+
+def ps1_script_defects(raw_lines: list[str]) -> list[tuple[int, str]]:
+    """Detect PowerShell Join-Path comma-array bugs and unguarded *_posix.c compiles."""
+    stripped = [_strip_ps1_line_comment(ln) for ln in raw_lines]
+    has_os_guard = any(_PS1_OS_GUARD_RE.search(ln) for ln in stripped)
+    defects: list[tuple[int, str]] = []
+    for lineno, code in enumerate(stripped, 1):
+        if _PS1_JOIN_PATH_ARRAY_RE.search(code):
+            defects.append((
+                lineno,
+                "PowerShell Join-Path with comma-separated child array binds -AdditionalChildPath "
+                "(broken nested path); join each child path separately",
+            ))
+        if not has_os_guard and _PS1_POSIX_SRC_RE.search(code):
+            defects.append((
+                lineno,
+                "Unconditional *_posix.c compilation in PowerShell script without OS/WSL guard; "
+                "guard POSIX-only sources on Windows",
+            ))
+    return defects
+
+
+def _cg17_runtime_key(evidence: str) -> str | None:
+    rel = evidence.split(":", 1)[0]
+    p = Path(rel)
+    if p.name in {"Makefile", "Dockerfile", "Jenkinsfile"}:
+        return p.name
+    suf = p.suffix.lower()
+    if suf in _CG17_RUNTIME_EXTS:
+        return suf
+    return None
+
+
+def summarize_gate_receipt_evidence(gid: str, hits: list[dict[str, str]]) -> str:
+    """Format Gate Receipt evidence without letting CI/header hits hide touched scripts."""
+    unique_evs = list(dict.fromkeys(h["evidence"] for h in hits))
+    if gid != "CG-17":
+        shown = unique_evs[:2]
+        rem = len(unique_evs) - len(shown)
+        return ", ".join(shown) + (f" (+{rem} more)" if rem > 0 else "")
+
+    selected: list[str] = []
+    seen_rt: set[str] = set()
+    # First pass: at least one representative per distinct script/workflow runtime.
+    for ev in unique_evs:
+        rt = _cg17_runtime_key(ev)
+        if rt is not None and rt not in seen_rt:
+            selected.append(ev)
+            seen_rt.add(rt)
+            if len(selected) >= 6:
+                break
+    # Second pass: fill remaining slots with additional distinct script/workflow paths.
+    if len(selected) < 6:
+        for ev in unique_evs:
+            if ev in selected:
+                continue
+            if _cg17_runtime_key(ev) is not None:
+                selected.append(ev)
+                if len(selected) >= 6:
+                    break
+    # Third pass: backfill any remaining non-script hits (e.g. conditional #if branches).
+    if len(selected) < 6:
+        for ev in unique_evs:
+            if ev not in selected:
+                selected.append(ev)
+                if len(selected) >= 6:
+                    break
+    rem = len(unique_evs) - len(selected)
+    return ", ".join(selected) + (f" (+{rem} more)" if rem > 0 else "")

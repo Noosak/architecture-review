@@ -19,9 +19,11 @@ def is_test_path(rel: str) -> bool:
         "tests" in low_parts
         or "test" in low_parts
         or "examples" in low_parts
+        or stem in {"test", "tests"}
         or stem.startswith("test_")
         or stem.endswith("_test")
         or stem.endswith("_tests")
+        or stem.endswith("_test_support")
     )
 
 

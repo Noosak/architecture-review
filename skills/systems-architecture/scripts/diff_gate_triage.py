@@ -44,8 +44,10 @@ from _triage_lang_checks import (  # noqa: E402
     is_benign_conditional_guard,
     is_guard_applicable,
     iter_callable_defs,
+    ps1_script_defects,
     py_silent_except_line,
     rust_discard_hit,
+    summarize_gate_receipt_evidence,
 )
 
 CODE_EXTENSIONS = {
@@ -489,6 +491,9 @@ def analyze_repo(
         )
         if is_build_script:
             _add("CG-17", "Build/audit/CI script modified; execute end-to-end (never syntax-check only)", rel)
+        if suffix == ".ps1" and lines:
+            for ps_ln, ps_reason in ps1_script_defects(lines):
+                _add("CG-17", ps_reason, f"{rel}:{ps_ln}")
 
         if (
             "/formal/" in f"/{rel}"
@@ -693,7 +698,7 @@ def format_human_report(report: dict[str, Any]) -> str:
     lines.append("| Gate | Verdict | Command / file:line Proof |")
     lines.append("| :--- | :--- | :--- |")
     for gid, hits in gates.items():
-        sample_ev = ", ".join(h["evidence"] for h in hits[:2])
+        sample_ev = summarize_gate_receipt_evidence(gid, hits)
         lines.append(f"| {gid} | PENDING | {sample_ev} |")
     return "\n".join(lines)
 
