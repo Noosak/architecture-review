@@ -26,37 +26,45 @@ if _SCRIPT_DIR not in sys.path:
 
 from _code_masker import (  # noqa: E402
     ASYNC_THREAD_ABORT_RE,
-    C_FN_CANDIDATE_RE,
     C_HEAP_ALLOC_RE,
     C_SOURCE_EXTENSIONS,
-    C_VOID_CALL_DISCARD_RE,
-    FN_DEF_START_RE,
+    C_TAG_DEF_RE,
     assert_has_side_effect_call,
     classify_and_mask_lines,
-    count_callable_params,
-    extract_c_def_symbol,
     is_test_path,
+)
+from _triage_lang_checks import (  # noqa: E402
+    CG07_REASON,
+    CONDITIONAL_GUARD_RE,
+    C_VOID_CALL_DISCARD_RE,
+    collect_nodiscard_c_funcs,
+    has_cg07_dirty_or_busy,
+    is_bare_nodiscard_call,
+    is_benign_conditional_guard,
+    is_guard_applicable,
+    iter_callable_defs,
+    py_silent_except_line,
+    rust_discard_hit,
 )
 
 CODE_EXTENSIONS = {
-    ".rs", ".c", ".cc", ".cpp", ".cxx", ".h", ".hpp", ".py", ".go",
+    ".rs", ".c", ".cc", ".cpp", ".cxx", ".h", ".hpp", ".hh", ".hxx", ".py", ".go",
     ".ts", ".tsx", ".js", ".jsx", ".java", ".kt", ".swift", ".zig",
 }
+EXTRA_LINE_CAP_EXTENSIONS = {".ps1", ".sh", ".cmake", ".tla", ".smt2"}
 MANIFEST_NAMES = {"Cargo.toml", "CMakeLists.txt", "pyproject.toml", "package.json"}
 SCRIPT_NAME_RE = re.compile(r"(?:build|check|audit|verify|gate|sanitize|tlc|report|triage)", re.IGNORECASE)
-CATCHALL_STEM_RE = re.compile(r"(?:^|[_-])(common|misc|utils?|helpers?)(?:$|[_-])", re.IGNORECASE)
+CATCHALL_STEM_RE = re.compile(
+    r"(?:^|[_-]|(?<=[a-z0-9])(?=[A-Z]))(?i:common|misc|utils?|helpers?)(?:$|[_-]|(?=[A-Z]))"
+)
+CATCHALL_DIR_RE = re.compile(r"^(?:common|misc|utils?|helpers?)$", re.IGNORECASE)
 MULTI_OS_PATTERNS = {
     "windows": re.compile(r'(?:target_os\s*=\s*"win[d]ows"|\b_WIN[3]2\b|\bos\.name\s*==\s*"[n]t"|\b[c]fg!\(\s*win[d]ows\b)'),
     "linux": re.compile(r'(?:target_os\s*=\s*"lin[u]x"|\b__lin[u]x__\b|\bsys\.platform\.startswith\(\s*"lin[u]x")'),
     "macos": re.compile(r'(?:target_os\s*=\s*"mac[o]s"|\b__APP[L]E__\b|\bsys\.platform\s*==\s*"dar[w]in")'),
 }
-CONDITIONAL_GUARD_RE = re.compile(
-    r"(#\[(?:[c]fg|cfg_attr)\([^)]+\)|^\s*#\s*(?:if[d]ef|if[n]def)\s+\S+|^\s*#\s*if\s+[^\n]*\bdef[i]ned\s*\()"
-)
-PURE_TEST_CFG_RE = re.compile(r"^#\[[c]fg\(\s*test\s*\)\]$")
-DEF_SYMBOL_RE = re.compile(
-    r"^\s*(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?(?:unsafe\s+)?"
-    r"(?:fn|struct|enum|trait|const|static|def|class)\s+([A-Za-z_][A-Za-z0-9_]*)\b"
+NON_FN_DEF_SYMBOL_RE = re.compile(
+    r"^\s*(?:pub(?:\([^)]*\))?\s+)?(?:struct|enum|trait|const|static|class)\s+([A-Za-z_][A-Za-z0-9_]*)\b"
 )
 BOILERPLATE_SYMBOLS = {
     "default", "update", "render", "format", "helper", "config", "options",
@@ -64,9 +72,10 @@ BOILERPLATE_SYMBOLS = {
     "client", "server", "from_str", "try_from", "display",
 }
 BARED_ERR_ASSERT_RE = re.compile(r"(\.[i]s_err\(\s*\)|assert[R]aises\s*\(\s*Exception\b)")
-UNSAFE_PANIC_RE = re.compile(r"(\.un[w]rap\(\s*\)|\bpan[i]c!\s*\()")
-SILENT_SWALLOW_RE = re.compile(
-    r"(?:^\s*l[e]t\s+[_]\s*=\s*[^;]+;|^\s*[e]xcept(?:\s+Exception)?\s*:\s*pas[s]\b)"
+UNSAFE_PANIC_RE = re.compile(r"(\.un[w]rap\(\s*\)|\.expe[c]t\s*\(|\b(?:pan[i]c|to[d]o|unimplemen[t]ed)!\s*\()")
+HIGH_ARITY_REASON = (
+    "High-arity function or too_many_arguments suppression (>=8 params); "
+    "shallow-split smell — encapsulate state in a cohesive struct or keep state machine in one module"
 )
 WALL_CLOCK_RE = re.compile(
     r"(?:\bSystem[T]ime::now\b|\bCLOCK_REAL[T]IME\b|\btime\.[t]ime\(\s*\)|\bDate\.[n]ow\(\s*\)|\bgettimeof[d]ay\s*\()"
@@ -86,8 +95,8 @@ BUFFERED_IO_RE = re.compile(
     r"\b(?:BufReader|BufWriter|BufRead|AsyncRead|AsyncWrite|Framed|IoBuf|bufio\.NewReader|bufio\.NewWriter)\b"
 )
 UNBUFFERED_STREAM_IO_RE = re.compile(
-    r"(?:\.read\s*\(|\.read_exact\s*\(|\.write\s*\(|\.write_all\s*\(|\.write_vectored\s*\(|"
-    r"\brecv\s*\(|\bsend\s*\(|\.set_nodelay\s*\(\s*true\s*\)|"
+    r"(?:\.read_exact\s*\(|\.write_all\s*\(|\.write_vectored\s*\(|"
+    r"\brecv\s*\(|\bsend\s*\(|"
     r"&mut\s+(?:stream|reader|writer|sock|conn)\b)"
 )
 GENERIC_READ_BOUND_RE = re.compile(r":\s*Read\b")
@@ -170,7 +179,7 @@ def _collect_changed_paths_and_added_lines(
     repo: Path,
     base: str | None,
     all_files: bool = False,
-) -> tuple[set[str], dict[str, list[tuple[int, str]]]]:
+) -> tuple[set[str], dict[str, list[tuple[int, str]]], str | None, set[str]]:
     changed_files: set[str] = set()
     added_by_file: dict[str, list[tuple[int, str]]] = defaultdict(list)
 
@@ -178,14 +187,14 @@ def _collect_changed_paths_and_added_lines(
     effective_base = None if all_files else (base or ("HEAD" if has_head else None))
 
     if effective_base:
-        name_proc = _run_git(repo, ["diff", "--name-only", effective_base, "--"])
+        name_proc = _run_git(repo, ["diff", "-M", "--name-only", effective_base, "--"])
         if name_proc.returncode == 0:
             for line in name_proc.stdout.splitlines():
                 rel = line.strip().replace("\\", "/")
                 if rel:
                     changed_files.add(rel)
 
-        diff_proc = _run_git(repo, ["diff", "--unified=0", effective_base, "--"])
+        diff_proc = _run_git(repo, ["diff", "-M", "--unified=0", effective_base, "--"])
         if diff_proc.returncode == 0:
             cur_file: str | None = None
             next_lineno = 1
@@ -214,7 +223,8 @@ def _collect_changed_paths_and_added_lines(
                 for idx, line in enumerate(fp.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
                     added_by_file[rel].append((idx, line))
 
-    for rel in _collect_untracked_files(repo):
+    untracked_set = set(_collect_untracked_files(repo))
+    for rel in untracked_set:
         changed_files.add(rel)
         fp = repo / rel
         if fp.is_file() and fp.stat().st_size <= 1_048_576:
@@ -225,7 +235,22 @@ def _collect_changed_paths_and_added_lines(
             for idx, line in enumerate(text.splitlines(), 1):
                 added_by_file[rel].append((idx, line))
 
-    return changed_files, added_by_file
+    return changed_files, added_by_file, effective_base, untracked_set
+
+
+def _is_test_file_new_or_grown(
+    repo: Path,
+    rel: str,
+    effective_base: str | None,
+    untracked_set: set[str],
+    cur_line_count: int,
+) -> bool:
+    if not effective_base or rel in untracked_set:
+        return True
+    proc = _run_git(repo, ["show", f"{effective_base}:{rel}"])
+    if proc.returncode != 0:
+        return True
+    return cur_line_count > len(proc.stdout.splitlines())
 
 
 def _window_matches(
@@ -251,7 +276,9 @@ def analyze_repo(
 ) -> dict[str, Any]:
     """Inspect repo diff + untracked files (or full repo when `all_files=True`)."""
     repo = repo.resolve()
-    changed_files, added_by_file = _collect_changed_paths_and_added_lines(repo, base, all_files=all_files)
+    changed_files, added_by_file, effective_base, untracked_set = _collect_changed_paths_and_added_lines(
+        repo, base, all_files=all_files,
+    )
     tracked_files = _collect_tracked_files(repo)
 
     gates: dict[str, list[dict[str, str]]] = defaultdict(list)
@@ -263,14 +290,18 @@ def analyze_repo(
 
     candidate_symbols: list[tuple[str, str, int]] = []
     file_cache: dict[str, tuple[list[str], set[int]]] = {}
-    dir_siblings: dict[str, list[str]] = defaultdict(list)
-    for rel_item in sorted({*tracked_files, *changed_files}):
-        if (
-            Path(rel_item).suffix.lower() in CODE_EXTENSIONS
+    all_code_files = sorted(
+        {
+            rel_item
+            for rel_item in [*tracked_files, *changed_files]
+            if Path(rel_item).suffix.lower() in CODE_EXTENSIONS
             and not is_test_path(rel_item)
             and (repo / rel_item).is_file()
-        ):
-            dir_siblings[Path(rel_item).parent.as_posix()].append(rel_item)
+        }
+    )
+    dir_siblings: dict[str, list[str]] = defaultdict(list)
+    for rel_item in all_code_files:
+        dir_siblings[Path(rel_item).parent.as_posix()].append(rel_item)
 
     def _get_masked(rel_path: str) -> tuple[list[str], set[int]]:
         if rel_path not in file_cache:
@@ -282,6 +313,13 @@ def analyze_repo(
                 file_cache[rel_path] = classify_and_mask_lines(rel_path, raw_lines)
         return file_cache[rel_path]
 
+    nodiscard_funcs: set[str] = set()
+    if any(Path(r).suffix.lower() in C_SOURCE_EXTENSIONS and not is_test_path(r) for r in changed_files):
+        c_file_map = {
+            r: _get_masked(r) for r in all_code_files if Path(r).suffix.lower() in C_SOURCE_EXTENSIONS
+        }
+        nodiscard_funcs = collect_nodiscard_c_funcs(c_file_map)
+
     for rel in sorted(changed_files):
         p = repo / rel
         if not p.is_file():
@@ -290,8 +328,18 @@ def analyze_repo(
         stem = p.stem
         suffix = p.suffix.lower()
         is_code = suffix in CODE_EXTENSIONS
+        is_extra_cap = suffix in EXTRA_LINE_CAP_EXTENSIONS
         is_test = is_test_path(rel)
 
+        try:
+            raw_bytes = p.read_bytes()
+        except OSError:
+            raw_bytes = b""
+        if b"\x00" not in raw_bytes[:8192] and b"\r" in raw_bytes:
+            _add("CG-01", "CR/CRLF line endings detected; normalize to strict LF", rel)
+
+        raw_text = ""
+        lines: list[str] = []
         masked_lines: list[str] = []
         inline_test_lines: set[int] = set()
         prod_masked_text = ""
@@ -299,13 +347,26 @@ def analyze_repo(
         read_call_lines: list[int] = []
         added_pub_super = False
         pub_super_lines: list[int] = []
+        added_line_nums = {ln for ln, _ in added_by_file.get(rel, [])}
+
+        if is_code or is_extra_cap:
+            raw_text = raw_bytes.decode("utf-8", errors="replace")
+            lines = raw_text.splitlines()
+            if not is_test and len(lines) > 800 and is_extra_cap:
+                _add(
+                    "CG-01",
+                    "Production code exceeds 800-line cap; extract a deep cohesive submodule with a narrow interface (<=4 args, private state)",
+                    f"{rel} (prod={len(lines)}, inline_test=0, total={len(lines)})",
+                )
+            elif is_test and not all_files and len(lines) > 800:
+                if _is_test_file_new_or_grown(repo, rel, effective_base, untracked_set, len(lines)):
+                    _add(
+                        "CG-01",
+                        "Touched test file exceeds 800 lines (newly created or grown); split into cohesive per-scenario test modules",
+                        f"{rel} (test, total={len(lines)})",
+                    )
 
         if is_code:
-            try:
-                raw_text = p.read_text(encoding="utf-8", errors="replace")
-            except OSError:
-                raw_text = ""
-            lines = raw_text.splitlines()
             masked_lines, inline_test_lines = classify_and_mask_lines(rel, lines)
             file_cache[rel] = (masked_lines, inline_test_lines)
             prod_masked_lines = [
@@ -327,9 +388,23 @@ def analyze_repo(
                         "Inline tests push file past 800 lines while production code fits (<=800); move #[cfg(test)] to a dedicated test file — do NOT split the cohesive production module",
                         f"{rel} (prod={prod_count}, inline_test={len(inline_test_lines)}, total={len(lines)})",
                     )
-            if CATCHALL_STEM_RE.search(stem):
-                _add("CG-01", "Catch-all filename stem; verify narrow single contract", rel)
+            if CATCHALL_STEM_RE.search(stem) or any(
+                CATCHALL_DIR_RE.match(part) for part in Path(rel).parts[:-1]
+            ):
+                _add("CG-01", "Catch-all filename or directory; verify narrow single contract", rel)
             if not is_test:
+                for fn_name, start_ln, close_ln, param_cnt in iter_callable_defs(
+                    masked_lines, inline_test_lines, suffix,
+                ):
+                    if param_cnt >= 8 and any(start_ln <= ln <= close_ln for ln in added_line_nums):
+                        _add("CG-01", HIGH_ARITY_REASON, f"{rel}:{start_ln}")
+                    if (
+                        start_ln in added_line_nums
+                        and len(fn_name) >= 6
+                        and not fn_name.startswith("test_")
+                        and fn_name.lower() not in BOILERPLATE_SYMBOLS
+                    ):
+                        candidate_symbols.append((fn_name, rel, start_ln))
                 os_hits = [os_name for os_name, pat in MULTI_OS_PATTERNS.items() if pat.search(raw_text)]
                 if len(os_hits) >= 2:
                     _add(
@@ -431,28 +506,47 @@ def analyze_repo(
             )
             stripped = masked_line.strip()
 
-            if (is_code or is_build_script) and not in_inline_test:
-                m_cond = CONDITIONAL_GUARD_RE.search(masked_line)
-                if m_cond and not PURE_TEST_CFG_RE.match(stripped):
+            if is_code and not in_inline_test:
+                for m_cond in CONDITIONAL_GUARD_RE.finditer(masked_line):
+                    guard_text = m_cond.group(1)
+                    if not is_guard_applicable(suffix, guard_text):
+                        continue
+                    if is_benign_conditional_guard(masked_lines, lineno, suffix, guard_text):
+                        continue
                     _add("CG-03", "Conditional compilation / feature guard added or modified; check ABI/interface isolation", f"{rel}:{lineno}")
-                    _add("CG-17", f"Run conditionally-guarded build/feature branch (`{m_cond.group(1).strip()}`)", f"{rel}:{lineno}")
+                    _add("CG-17", f"Run conditionally-guarded build/feature branch (`{guard_text.strip()}`)", f"{rel}:{lineno}")
 
             if is_code and not is_test and not in_inline_test:
+                sym = None
                 if suffix in C_SOURCE_EXTENSIONS:
-                    sym = extract_c_def_symbol(masked_lines, inline_test_lines, lineno)
+                    m_tag = C_TAG_DEF_RE.match(masked_line)
+                    sym = m_tag.group(1) if m_tag else None
                 else:
-                    m_def = DEF_SYMBOL_RE.match(masked_line)
+                    m_def = NON_FN_DEF_SYMBOL_RE.match(masked_line)
                     sym = m_def.group(1) if m_def else None
                 if sym and len(sym) >= 6 and not sym.startswith("test_") and sym.lower() not in BOILERPLATE_SYMBOLS:
                     candidate_symbols.append((sym, rel, lineno))
 
                 if UNSAFE_PANIC_RE.search(masked_line):
-                    _add("CG-09", "New unwrap() or panic call in non-test code; verify error taxonomy & bounds", f"{rel}:{lineno}")
+                    _add("CG-09", "New unwrap()/expect()/panic!/todo!/unimplemented! call in non-test code; verify error taxonomy & bounds", f"{rel}:{lineno}")
 
-                if SILENT_SWALLOW_RE.search(masked_line) or (
-                    suffix in C_SOURCE_EXTENSIONS and C_VOID_CALL_DISCARD_RE.search(masked_line)
-                ):
-                    _add("CG-09", "Silent result/exception discard added; preserve error taxonomy or increment explicit drop counter", f"{rel}:{lineno}")
+                discard_ev: str | None = None
+                if suffix in C_SOURCE_EXTENSIONS and C_VOID_CALL_DISCARD_RE.search(masked_line):
+                    discard_ev = f"{rel}:{lineno}"
+                elif suffix == ".rs" and rust_discard_hit(masked_lines, lineno):
+                    discard_ev = f"{rel}:{lineno}"
+                elif suffix == ".py" and (ex_ln := py_silent_except_line(masked_lines, lineno)) is not None:
+                    discard_ev = f"{rel}:{ex_ln}"
+                if discard_ev:
+                    _add("CG-09", "Silent result/exception discard added; preserve error taxonomy or increment explicit drop counter", discard_ev)
+
+                if suffix in C_SOURCE_EXTENSIONS:
+                    nd_fn = is_bare_nodiscard_call(masked_lines, inline_test_lines, lineno, nodiscard_funcs)
+                    if nd_fn:
+                        _add("CG-09", f"Silent result/exception discard added; bare uncasted call to nodiscard `{nd_fn}`", f"{rel}:{lineno}")
+
+                if has_cg07_dirty_or_busy(masked_line):
+                    _add("CG-07", CG07_REASON, f"{rel}:{lineno}")
 
                 if ASYNC_THREAD_ABORT_RE.search(masked_line):
                     _add("CG-06", "Unsafe external async thread/task abort; use cooperative stop + self-exit + join", f"{rel}:{lineno}")
@@ -475,12 +569,7 @@ def analyze_repo(
                     read_call_lines.append(lineno)
 
                 if ALLOW_MANY_ARGS_RE.search(masked_line) or PYLINT_MANY_ARGS_RE.search(line_text):
-                    _add("CG-01", "High-arity function or too_many_arguments suppression (>=8 params); shallow-split smell — encapsulate state in a cohesive struct or keep state machine in one module", f"{rel}:{lineno}")
-                elif (
-                    (FN_DEF_START_RE.match(masked_line) or (suffix in C_SOURCE_EXTENSIONS and C_FN_CANDIDATE_RE.match(masked_line)))
-                    and count_callable_params(masked_lines, inline_test_lines, lineno, suffix) >= 8
-                ):
-                    _add("CG-01", "High-arity function or too_many_arguments suppression (>=8 params); shallow-split smell — encapsulate state in a cohesive struct or keep state machine in one module", f"{rel}:{lineno}")
+                    _add("CG-01", HIGH_ARITY_REASON, f"{rel}:{lineno}")
 
                 if suffix == ".rs" and PUB_SUPER_FIELD_RE.search(masked_line):
                     added_pub_super = True
@@ -524,38 +613,25 @@ def analyze_repo(
             )
 
     if candidate_symbols:
-        all_code_files = sorted(
-            {
-                rel
-                for rel in [*tracked_files, *changed_files]
-                if Path(rel).suffix.lower() in CODE_EXTENSIONS
-                and not is_test_path(rel)
-                and (repo / rel).is_file()
-            }
-        )
         candidate_names = {sym for sym, _rel, _line in candidate_symbols}
-        sym_regexes = {
-            sym: re.compile(
-                rf"\b(?:fn|struct|enum|trait|const|static|def|class)\s+{re.escape(sym)}\b"
-            )
-            for sym, _rel, _line in candidate_symbols
-        }
         sym_locs: dict[str, list[str]] = defaultdict(list)
         for rel in all_code_files:
             m_lines, t_lines = _get_masked(rel)
-            is_c_file = Path(rel).suffix.lower() in C_SOURCE_EXTENSIONS
+            rel_suf = Path(rel).suffix.lower()
+            for fn_name, start_ln, _close_ln, _cnt in iter_callable_defs(m_lines, t_lines, rel_suf):
+                if fn_name in candidate_names:
+                    sym_locs[fn_name].append(f"{rel}:{start_ln}")
             for idx, text_line in enumerate(m_lines, 1):
                 if idx in t_lines:
                     continue
-                if is_c_file:
-                    c_sym = extract_c_def_symbol(m_lines, t_lines, idx)
-                    if c_sym and c_sym in candidate_names:
-                        sym_locs[c_sym].append(f"{rel}:{idx}")
+                if rel_suf in C_SOURCE_EXTENSIONS:
+                    m_tag = C_TAG_DEF_RE.match(text_line)
+                    if m_tag and m_tag.group(1) in candidate_names:
+                        sym_locs[m_tag.group(1)].append(f"{rel}:{idx}")
                 else:
-                    for sym, pat in sym_regexes.items():
-                        if pat.search(text_line):
-                            sym_locs[sym].append(f"{rel}:{idx}")
-                            break
+                    m_def = NON_FN_DEF_SYMBOL_RE.match(text_line)
+                    if m_def and m_def.group(1) in candidate_names:
+                        sym_locs[m_def.group(1)].append(f"{rel}:{idx}")
 
         for sym, def_rel, def_line in candidate_symbols:
             others = [loc for loc in sym_locs[sym] if not loc.startswith(f"{def_rel}:")]
@@ -583,6 +659,11 @@ def format_human_report(report: dict[str, Any]) -> str:
     )
     if not gates:
         lines.append("No high-risk diff triggers detected; run standard targeted unit tests.")
+        if not report["changed_files"]:
+            lines.append(
+                "Note: 0 changed files detected; pass --base <rev> (e.g. HEAD~1) for "
+                "already-committed changes or --all-files for a full-repo audit."
+            )
         return "\n".join(lines)
 
     lines.append("")

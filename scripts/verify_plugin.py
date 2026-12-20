@@ -20,7 +20,10 @@ AGENTS_MAX_BYTES = 5800
 AGENTS_MAX_LINE_CHARS = 400
 MD_MAX_LINE_CHARS = 600
 PY_MAX_LINES = 800
-LF_REQUIRED_SUFFIXES = {".md", ".py", ".sh", ".json", ".toml", ".tsv", ".gitignore"}
+LF_REQUIRED_SUFFIXES = {
+    ".md", ".py", ".sh", ".ps1", ".json", ".toml", ".tsv",
+    ".yaml", ".yml", ".tla", ".cfg", ".smt2", ".gitignore",
+}
 LF_REQUIRED_NAMES = {"LICENSE", ".gitignore", "pre-commit"}
 
 
@@ -72,8 +75,8 @@ def check_repo_budgets(root: Path) -> list[str]:
         )
         if check_lf:
             raw = item.read_bytes()
-            if b"\r\n" in raw:
-                errors.append(f"CRLF line endings found in {rel}")
+            if b"\r" in raw:
+                errors.append(f"CR/CRLF line endings found in {rel}")
 
         if suffix == ".md":
             lines = item.read_text(encoding="utf-8", errors="replace").splitlines()

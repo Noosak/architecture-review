@@ -6,7 +6,7 @@ import re
 from pathlib import Path
 
 C_STYLE_EXTENSIONS = {
-    ".rs", ".c", ".cc", ".cpp", ".cxx", ".h", ".hpp", ".go",
+    ".rs", ".c", ".cc", ".cpp", ".cxx", ".h", ".hpp", ".hh", ".hxx", ".go",
     ".ts", ".tsx", ".js", ".jsx", ".java", ".kt", ".swift", ".zig",
 }
 RUST_TOK_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*|#!|#|\[|\]|\(|\)|\{|\}|;|,|::|.")
@@ -23,6 +23,15 @@ def is_test_path(rel: str) -> bool:
         or stem.endswith("_test")
         or stem.endswith("_tests")
     )
+
+
+def _is_cpp_digit_sep(text: str, i: int) -> bool:
+    if i <= 0 or i + 1 >= len(text) or not (text[i - 1].isalnum() and text[i + 1].isalnum()):
+        return False
+    j = i - 1
+    while j >= 0 and (text[j].isalnum() or text[j] in "_'"):
+        j -= 1
+    return text[j + 1].isdigit()
 
 
 def _mask_c_style_text(text: str, is_rust: bool) -> str:
@@ -71,6 +80,20 @@ def _mask_c_style_text(text: str, is_rust: bool) -> str:
                         out.append("\n" if text[i] == "\n" else " ")
                         i += 1
                     continue
+        if not is_rust and ch == "R" and nxt == '"':
+            j = i - 1
+            while j >= 0 and (text[j].isalnum() or text[j] == "_"):
+                j -= 1
+            if text[j + 1 : i + 1] in {"R", "u8R", "uR", "UR", "LR"}:
+                p_pos = text.find("(", i + 2)
+                delim = text[i + 2 : p_pos] if p_pos != -1 else ""
+                if p_pos != -1 and len(delim) <= 16 and not any(c in "()\\ \t\r\n\v\f" for c in delim):
+                    out.append(text[i : p_pos + 1]); i = p_pos + 1; closer = ")" + delim + '"'
+                    while i < n:
+                        if text.startswith(closer, i):
+                            out.append(closer); i += len(closer); break
+                        out.append("\n" if text[i] == "\n" else " "); i += 1
+                    continue
         if ch == '"':
             out.append('"')
             i += 1
@@ -101,6 +124,8 @@ def _mask_c_style_text(text: str, is_rust: bool) -> str:
                 out.append("'")
                 i += 1
                 continue
+            if _is_cpp_digit_sep(text, i):
+                out.append("'"); i += 1; continue
             out.append("'")
             i += 1
             while i < n:
@@ -186,6 +211,39 @@ def _mask_hash_script_text(text: str) -> str:
             continue
         out.append(ch)
         i += 1
+    return "".join(out)
+
+
+def _mask_powershell_text(text: str) -> str:
+    """Replace PowerShell `<#..#>`, `#..` comments and string interiors with spaces."""
+    out: list[str] = []
+    n, i = len(text), 0
+    while i < n:
+        ch, nxt = text[i], text[i + 1] if i + 1 < n else ""
+        if ch == "<" and nxt == "#":
+            out.append("  "); i += 2
+            while i < n:
+                if text[i] == "#" and i + 1 < n and text[i + 1] == ">":
+                    out.append("  "); i += 2; break
+                out.append("\n" if text[i] == "\n" else " "); i += 1
+            continue
+        if ch == "#":
+            while i < n and text[i] != "\n":
+                out.append(" "); i += 1
+            continue
+        if ch in {'"', "'"}:
+            q = ch; out.append(q); i += 1
+            while i < n:
+                c = text[i]
+                if q == '"' and c == "`" and i + 1 < n:
+                    out.append("\n" if text[i + 1] == "\n" else "  "); i += 2; continue
+                if q == "'" and c == "'" and i + 1 < n and text[i + 1] == "'":
+                    out.append("  "); i += 2; continue
+                if c == q:
+                    out.append(q); i += 1; break
+                out.append("\n" if c == "\n" else " "); i += 1
+            continue
+        out.append(ch); i += 1
     return "".join(out)
 
 
@@ -346,6 +404,8 @@ def classify_and_mask_lines(rel: str, lines: list[str]) -> tuple[list[str], set[
     raw_text = "\n".join(lines)
     if suffix in C_STYLE_EXTENSIONS:
         masked_text = _mask_c_style_text(raw_text, is_rust=(suffix == ".rs"))
+    elif suffix == ".ps1":
+        masked_text = _mask_powershell_text(raw_text)
     elif suffix in {".py", ".sh"}:
         masked_text = _mask_hash_script_text(raw_text)
     else:
@@ -359,7 +419,7 @@ def classify_and_mask_lines(rel: str, lines: list[str]) -> tuple[list[str], set[
     return masked_lines, inline_test_lines
 
 
-C_SOURCE_EXTENSIONS = {".c", ".cc", ".cpp", ".cxx", ".h", ".hpp"}
+C_SOURCE_EXTENSIONS = {".c", ".cc", ".cpp", ".cxx", ".h", ".hpp", ".hh", ".hxx"}
 FN_DEF_START_RE = re.compile(
     r"^\s*(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?(?:unsafe\s+)?(?:fn|def)\s+[A-Za-z_][A-Za-z0-9_]*"
 )
@@ -380,19 +440,6 @@ ASYNC_THREAD_ABORT_RE = re.compile(
     r"\b(?:k_thread_abort|pthread_cancel|TerminateThread)\s*\(|\bvTaskDelete\s*\(\s*(?!NULL\b|0\b)[^)]+\)"
 )
 PURE_ASSERT_CALLS = {"sizeof", "offsetof", "alignof", "memcmp", "strcmp", "strncmp", "strlen"}
-_UNDEF_NDEBUG_RE = re.compile(r"^\s*#\s*undef\s+NDEBUG\b")
-_INC_ASSERT_RE = re.compile(r"^\s*#\s*include\s*[<\"](?:assert\.h|cassert)[>\"]")
-
-
-def has_undef_ndebug_before_assert(raw_lines: list[str]) -> bool:
-    """Return True if `#undef NDEBUG` appears before `#include <assert.h>` / `<cassert>`."""
-    saw_undef = False
-    for line in raw_lines:
-        if _UNDEF_NDEBUG_RE.match(line):
-            saw_undef = True
-        elif _INC_ASSERT_RE.match(line):
-            return saw_undef
-    return False
 
 
 def assert_has_side_effect_call(masked_line: str) -> bool:

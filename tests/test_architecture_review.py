@@ -472,10 +472,10 @@ class ArchitectureReviewSelfTest(unittest.TestCase):
             (repo / "tests").mkdir(parents=True)
             # Clean committed repo with C header (<50L exempt), prototype (ignored),
             # 8-arg C definition, (void)fn() discard, vTaskDelete(h) vs (NULL), and test assert.
-            (repo / "src" / "a.h").write_text("int proto(int a, int b, int c, int d, int e, int f, int g, int h);\n", encoding="utf-8")
-            (repo / "src" / "b.h").write_text("int b(void);\n", encoding="utf-8")
-            (repo / "src" / "c.h").write_text("int c(void);\n", encoding="utf-8")
-            (repo / "src" / "d.h").write_text("int d(void);\n", encoding="utf-8")
+            (repo / "src" / "a.h").write_text("int proto(int a, int b, int c, int d, int e, int f, int g, int h);\n", encoding="utf-8", newline="\n")
+            (repo / "src" / "b.h").write_text("int b(void);\n", encoding="utf-8", newline="\n")
+            (repo / "src" / "c.h").write_text("int c(void);\n", encoding="utf-8", newline="\n")
+            (repo / "src" / "d.h").write_text("int d(void);\n", encoding="utf-8", newline="\n")
             (repo / "src" / "eng.c").write_text(
                 "\n".join(
                     [
@@ -491,6 +491,7 @@ class ArchitectureReviewSelfTest(unittest.TestCase):
                 )
                 + "\n",
                 encoding="utf-8",
+                newline="\n",
             )
             (repo / "tests" / "test_eng.c").write_text(
                 "\n".join(
@@ -505,6 +506,7 @@ class ArchitectureReviewSelfTest(unittest.TestCase):
                 )
                 + "\n",
                 encoding="utf-8",
+                newline="\n",
             )
             subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
             subprocess.run(["git", "-C", str(repo), "commit", "-m", "init"], check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
