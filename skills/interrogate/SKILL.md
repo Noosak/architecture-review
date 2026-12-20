@@ -24,6 +24,7 @@ Before spawning reviewers, state the intent in one clear paragraph from the user
 Run `<systems-architecture-skill-dir>/scripts/diff_gate_triage.py --repo <repo>` upfront on **every** review (`--base <rev>` for committed branch diffs; `--all-files` when auditing `>= 4` subsystems). For full-repo or multi-subsystem audits (`>= 4` subsystems), shard read-only review across `3–4` disjoint domain/layer reviewers (`<= 5` modules per shard) plus `1` formal/build-gate reviewer instead of single-context skimming.
 
 Launch 2 independent read-only reviewers in parallel for focused diffs (e.g., via read-only research subagents or parallel verifier workers):
+- **Parallel Conflict Isolation**: Reviewers operate strictly read-only on the target repository (`0` `git add`/`commit`/`stash`/`checkout`, `0` in-tree build outputs or temp files; redirect any scratch output to OS `TEMP`).
 
 - **Reviewer A (Deep correctness & architecture)**: `Model: "inherit"` (focus on invariants, concurrency/teardown/epoch safety, boundary contracts, and hot-path determinism).
 - **Reviewer B (Adversarial edge cases & regression modes)**: `Model: "inherit"` by default (focus on regression paths, error-taxonomy preservation, input/security bounds, test falsifiability, and maintainability traps; pass another model only if the user explicitly requests cross-model review or inside `/swarm`).
@@ -40,7 +41,7 @@ When all reviewers return, merge findings that describe the same underlying issu
 
 Act as the lead reviewer — a pragmatic senior engineer, not a passive aggregator. Read `references/lead-judgment.md` and place every finding into one of four buckets with the source reviewer(s) and a one-line rationale:
 
-- **Act On**: Real issues affecting correctness, security, performance, or maintainability given the actual goals. Would block shipping.
+- **Act On**: Real issues affecting correctness, security, performance, or maintainability given the actual goals. Would block shipping. Tag **`[ESCALATE_TO_PLANNER]`** and stop patch loops when a finding requires: `(a)` `0->1` cross-layer/repo ADR or capacity redesign, `(b)` first-time TLA+/Z3 spec authoring or vacuity repair, `(c)` multi-physics/power/SI fault bisection without hardware proof, or `(d)` `>=2` non-converging rework rounds.
 - **Consider**: Legitimate tradeoffs worth the user's attention, but not obvious blockers.
 - **Noted**: Technically valid but low-impact or context-dependent right now.
 - **Dismissed**: Wrong, hypothetical, nitpicky, or missing codebase context — explain why so the user can override if desired.

@@ -33,6 +33,7 @@ from _code_masker import (  # noqa: E402
     classify_and_mask_lines,
     is_test_path,
 )
+from _triage_test_isolation import test_isolation_defects  # noqa: E402
 from _triage_lang_checks import (  # noqa: E402
     CG07_REASON,
     CONDITIONAL_GUARD_RE,
@@ -508,6 +509,10 @@ def analyze_repo(
             for wt_ln, wt_reason in test_wildcard_teardown_defects(rel, lines):
                 if not effective_base or wt_ln in added_line_nums:
                     _add("CG-18", wt_reason, f"{rel}:{wt_ln}")
+        if lines:
+            for iso_gid, iso_ln, iso_reason in test_isolation_defects(rel, lines, masked_lines):
+                if not effective_base or iso_ln in added_line_nums:
+                    _add(iso_gid, iso_reason, f"{rel}:{iso_ln}")
 
         if (
             "/formal/" in f"/{rel}"

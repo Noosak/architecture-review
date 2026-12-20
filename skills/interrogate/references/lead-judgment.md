@@ -49,7 +49,7 @@ Don't dismiss findings just because they're uncomfortable. The whole point of ad
 - The finding reveals a gap in your mental model of the code
 - You read the finding and think "...yeah, actually"
 
-Be especially careful about dismissing security findings and correctness bugs. These deserve more scrutiny even when they come from a single model.
+Be especially careful about dismissing security findings and correctness bugs. These deserve more scrutiny even when they come from a single model. When a real finding triggers one of the 4 escalation boundaries (`0->1` ADR/capacity redesign or unnegotiated rolling wire break, first-time/vacuous formal spec repair, multi-physics hardware fault bisection without measurements, or `>=2` non-converging rework rounds), tag it **`[ESCALATE_TO_PLANNER]`** in `Act On` and halt local patch loops until the architecture or specification is updated.
 
 ## Verdict Calibration
 

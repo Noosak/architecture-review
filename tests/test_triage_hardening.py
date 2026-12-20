@@ -593,6 +593,51 @@ class TriageHardeningTest(unittest.TestCase):
                     cg17,
                 )
 
+    def test_parallel_test_isolation_detectors_trigger_cg18_without_false_positives(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            _init_repo(repo)
+            (repo / "tests").mkdir()
+            (repo / "tools" / "live-bench").mkdir(parents=True)
+            _git(repo, "add", "-A")
+            _git(repo, "commit", "--allow-empty", "-m", "base")
+
+            (repo / "tests" / "bad_cosim.rs").write_text(
+                "\n".join([
+                    "fn bad_bind() {",
+                    '    let _s = UdpSocket::bind("127.0.0.1:19441");',
+                    '    let _p = "/tmp/shared_state.bin";',
+                    "}",
+                ]) + "\n",
+                encoding="utf-8",
+            )
+            (repo / "tests" / "good_cosim.rs").write_text(
+                "\n".join([
+                    "fn good_bind() {",
+                    '    let _s = UdpSocket::bind("127.0.0.1:0");',
+                    "    let _d = TempDir::new();",
+                    '    let _p = "/tmp/scoped_via_tempdir.bin";',
+                    "}",
+                ]) + "\n",
+                encoding="utf-8",
+            )
+            (repo / "tools" / "live-bench" / "unlocked_hil.py").write_text(
+                "import serial\nser = serial.Serial('COM1', 115200)\n",
+                encoding="utf-8",
+            )
+            (repo / "tools" / "live-bench" / "locked_hil.py").write_text(
+                "import fcntl, serial\n# fcntl.flock used\nfcntl.flock(0, 1)\nser = serial.Serial('COM1', 115200)\n",
+                encoding="utf-8",
+            )
+
+            gates = json.loads(_run_triage(repo, "--json").stdout)["triggered_gates"]
+            cg18 = gates.get("CG-18", [])
+            self.assertTrue(any(h["evidence"] == "tests/bad_cosim.rs:2" for h in cg18), cg18)
+            self.assertTrue(any(h["evidence"] == "tests/bad_cosim.rs:3" for h in cg18), cg18)
+            self.assertTrue(any(h["evidence"] == "tools/live-bench/unlocked_hil.py:2" for h in cg18), cg18)
+            self.assertFalse(any("good_cosim.rs" in h["evidence"] for h in cg18), cg18)
+            self.assertFalse(any(h["evidence"].startswith("tools/live-bench/locked_hil.py") for h in cg18), cg18)
+
 
 if __name__ == "__main__":
     unittest.main()
