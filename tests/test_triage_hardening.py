@@ -672,6 +672,120 @@ class TriageHardeningTest(unittest.TestCase):
             self.assertTrue(any(h["evidence"] == "scripts/verify_bad.py:2" for h in cg17), cg17)
             self.assertFalse(any(h["evidence"].startswith("scripts/verify_good.py:") for h in cg17), cg17)
 
+    def test_zero_hop_kb_provider_resolution_and_disabled_plugin_filtering(self) -> None:
+        import os
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            cfg_dir = base / "cfg"
+            plugins_root = cfg_dir / "plugins"
+            for name in ("global-skill-router", "zephyr-linux-dev", "hardware-pcb-dev", "formal-verification", "cad"):
+                (plugins_root / name).mkdir(parents=True)
+            (cfg_dir / "config.json").write_text(
+                json.dumps(
+                    {
+                        "plugins": {
+                            "cad": {"enabled": False},
+                            "zephyr-linux-dev": {"enabled": True},
+                            "hardware-pcb-dev": {"enabled": True},
+                            "formal-verification": {"enabled": True},
+                        }
+                    }
+                ),
+                encoding="utf-8",
+            )
+            (plugins_root / "hardware-pcb-dev" / "scripts").mkdir()
+            (plugins_root / "hardware-pcb-dev" / "scripts" / "kicad_audit.py").write_text("# ok\n", encoding="utf-8")
+            (plugins_root / "global-skill-router" / "kb_providers.json").write_text(
+                json.dumps(
+                    {
+                        "schema_version": 1,
+                        "registry": "global-skill-router",
+                        "providers": [
+                            {
+                                "id": "debug-probes-and-usb",
+                                "title": "Debug Probes",
+                                "match_paths": ["rvdm", "jtag"],
+                                "match_tokens": ["sbcs"],
+                                "query_tags": ["rvdm", "sba"],
+                                "sources": [
+                                    {
+                                        "kind": "mcp_repo",
+                                        "plugin": "zephyr-linux-dev",
+                                        "server": "zephyr-linux-dev_deepwiki",
+                                        "targets": ["probe-rs/probe-rs"],
+                                    },
+                                    {
+                                        "kind": "workspace_glob",
+                                        "globs": ["engineering-howto/debug-protocols/*.md"],
+                                    },
+                                ],
+                                "unanchored_stop": "[BLOCKED_SPEC_UNANCHORED]",
+                            },
+                            {
+                                "id": "hardware-pcb-and-analog",
+                                "title": "Hardware PCB",
+                                "match_paths": ["kicad_pcb"],
+                                "match_tokens": ["ngspice"],
+                                "query_tags": ["kicad", "ngspice"],
+                                "sources": [
+                                    {
+                                        "kind": "mcp_tool",
+                                        "plugin": "formal-verification",
+                                        "server": "formal-verification_z3_smt",
+                                        "detail": "prove_property",
+                                    },
+                                    {
+                                        "kind": "local_script",
+                                        "plugin": "hardware-pcb-dev",
+                                        "scripts": ["scripts/kicad_audit.py"],
+                                    },
+                                    {
+                                        "kind": "mcp_tool",
+                                        "plugin": "cad",
+                                        "server": "cad_cad",
+                                        "detail": "disabled",
+                                    },
+                                ],
+                                "unanchored_stop": "[BLOCKED_SPEC_UNANCHORED]",
+                            },
+                        ],
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            ws = base / "ws"
+            repo = ws / "terminal"
+            repo.mkdir(parents=True)
+            _init_repo(repo)
+            _git(repo, "commit", "--allow-empty", "-m", "base")
+            howto = ws / "engineering-howto" / "debug-protocols"
+            howto.mkdir(parents=True)
+            rv_doc = (howto / "02-riscv-dm.md").resolve().as_posix()
+            (howto / "02-riscv-dm.md").write_text("# RISC-V DM\n", encoding="utf-8")
+
+            env = {**os.environ, "AGY_PLUGINS_ROOT": str(plugins_root)}
+            with mock.patch.dict(os.environ, env, clear=True):
+                res_rv = json.loads(_run_triage(repo, "--query", "rvdm sba", "--json").stdout)
+                res_hw = json.loads(_run_triage(repo, "--query", "kicad ngspice", "--json").stdout)
+
+            skills_rv = {s["skill"] for s in res_rv["routed_skills"]}
+            self.assertIn("embedded-usb-debug", skills_rv)
+            kb_rv = {k["id"]: k for k in res_rv["knowledge_sources"]}
+            self.assertIn("debug-probes-and-usb", kb_rv)
+            rv_srcs = kb_rv["debug-probes-and-usb"]["resolved_sources"]
+            self.assertTrue(any(s.get("server") == "zephyr-linux-dev_deepwiki" and "probe-rs/probe-rs" in s.get("targets", []) for s in rv_srcs), rv_srcs)
+            self.assertTrue(any(s.get("kind") == "workspace_glob" and rv_doc in s.get("paths", []) for s in rv_srcs), rv_srcs)
+
+            kb_hw = {k["id"]: k for k in res_hw["knowledge_sources"]}
+            self.assertIn("hardware-pcb-and-analog", kb_hw)
+            hw_srcs = kb_hw["hardware-pcb-and-analog"]["resolved_sources"]
+            self.assertFalse(any(s.get("server") == "cad_cad" for s in hw_srcs), hw_srcs)
+            self.assertTrue(any(s.get("server") == "formal-verification_z3_smt" for s in hw_srcs), hw_srcs)
+            self.assertTrue(any(s.get("kind") == "local_script" and any(p.endswith("scripts/kicad_audit.py") for p in s.get("paths", [])) for s in hw_srcs), hw_srcs)
+
 
 if __name__ == "__main__":
     unittest.main()

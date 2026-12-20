@@ -35,6 +35,8 @@ from _code_masker import (  # noqa: E402
 )
 from _triage_skill_router import (  # noqa: E402
     find_paired_lifecycle_counterparts,
+    format_human_report_body,
+    resolve_knowledge_providers,
     route_domain_skills,
     write_triage_stamp,
 )
@@ -285,6 +287,7 @@ def analyze_repo(
     repo: Path,
     base: str | None = None,
     all_files: bool = False,
+    query: str | None = None,
 ) -> dict[str, Any]:
     """Inspect repo diff + untracked files (or full repo when `all_files=True`)."""
     repo = repo.resolve()
@@ -691,67 +694,23 @@ def analyze_repo(
                 (fn, st, cl) for fn, st, cl, _cnt in iter_callable_defs(m_lines, t_lines, Path(rel).suffix.lower())
             ]
             added_nums_by_file[rel] = {ln for ln, _txt in added_by_file.get(rel, [])}
-    routed_skills = route_domain_skills(sorted(changed_files), added_by_file, ordered_gates)
+    routed_skills = route_domain_skills(sorted(changed_files), added_by_file, ordered_gates, query=query)
     paired_hints = find_paired_lifecycle_counterparts(callables_by_file, added_nums_by_file)
-    if base is None and not all_files:
+    kb_sources = resolve_knowledge_providers(repo, sorted(changed_files), added_by_file, query=query)
+    if base is None and not all_files and query is None:
         write_triage_stamp(repo, routed_skills)
     return {
         "repo": repo.as_posix(),
         "changed_files": sorted(changed_files),
         "routed_skills": routed_skills,
         "paired_lifecycle_hints": paired_hints,
+        "knowledge_sources": kb_sources,
         "triggered_gates": ordered_gates,
     }
 
 
 def format_human_report(report: dict[str, Any]) -> str:
-    lines: list[str] = []
-    gates = report["triggered_gates"]
-    lines.append(
-        f"diff_gate_triage: {len(report['changed_files'])} changed file(s), "
-        f"{len(gates)} gate(s) triggered"
-    )
-    routed = report.get("routed_skills") or []
-    if routed:
-        lines.append("")
-        lines.append("Required Domain Skills to Read (read_file before judging/committing):")
-        for item in routed:
-            lines.append(f"  - `{item['skill']}` ({item['evidence']})")
-    paired = report.get("paired_lifecycle_hints") or []
-    if paired:
-        lines.append("")
-        lines.append("Paired Lifecycle Counterparts to Inspect Together:")
-        for hint in paired:
-            lines.append(f"  - {hint}")
-    if not gates:
-        lines.append("No high-risk diff triggers detected; run standard targeted unit tests.")
-        if not report["changed_files"]:
-            lines.append(
-                "Note: 0 changed files detected; pass --base <rev> (e.g. HEAD~1) for "
-                "already-committed changes or --all-files for a full-repo audit."
-            )
-        return "\n".join(lines)
-
-    lines.append("")
-    lines.append("Triggered Gates:")
-    for gid, hits in gates.items():
-        for h in hits:
-            lines.append(f"  - [{gid}] {h['reason']} ({h['evidence']})")
-
-    lines.append("")
-    lines.append("Pass Criteria (all triggered gates MUST satisfy before PASS):")
-    for gid in gates:
-        if gid in GATE_PASS_CRITERIA:
-            lines.append(f"  - [{gid}] {GATE_PASS_CRITERIA[gid]}")
-
-    lines.append("")
-    lines.append("Mandatory Gate Receipt (fill Proof & Verdict before commit/done):")
-    lines.append("| Gate | Verdict | Command / file:line Proof |")
-    lines.append("| :--- | :--- | :--- |")
-    for gid, hits in gates.items():
-        sample_ev = summarize_gate_receipt_evidence(gid, hits)
-        lines.append(f"| {gid} | PENDING | {sample_ev} |")
-    return "\n".join(lines)
+    return format_human_report_body(report, GATE_PASS_CRITERIA, summarize_gate_receipt_evidence)
 
 
 def main() -> int:
@@ -762,6 +721,11 @@ def main() -> int:
         "--all-files",
         action="store_true",
         help="Scan all tracked + unignored files for full-repo audits on clean trees",
+    )
+    parser.add_argument(
+        "--query",
+        default=None,
+        help="Pre-code topic query to resolve required skills and mounted knowledge sources without a diff",
     )
     parser.add_argument("--json", action="store_true", help="Emit JSON summary instead of human table")
     parser.add_argument(
@@ -776,7 +740,7 @@ def main() -> int:
         print(f"ERROR: repo directory not found: {repo}", file=sys.stderr)
         return 1
 
-    report = analyze_repo(repo, base=args.base, all_files=args.all_files)
+    report = analyze_repo(repo, base=args.base, all_files=args.all_files, query=args.query)
     if args.json:
         print(json.dumps(report, indent=2, ensure_ascii=False))
     else:

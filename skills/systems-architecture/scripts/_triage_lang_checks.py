@@ -231,7 +231,7 @@ def _count_params(raw_params: str, is_c: bool) -> int:
         return 0
     if is_c:
         return sum(1 for p in _split_top_level_params(s) if p and p != "void")
-    skip = {"self", "&self", "&mut self", "mut self", "cls"}
+    skip = {"self", "&self", "&mut self", "mut self", "cls", "*", "/"}
     return sum(1 for p in _split_top_level_params(s) if (t := re.sub(r"\s+", " ", p).strip()) and t not in skip and not t.startswith("self:"))
 
 

@@ -9,7 +9,7 @@ import re
 import subprocess
 import tempfile
 import time
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 STAMP_DIR_NAME = "agy_triage_stamps"
@@ -23,9 +23,22 @@ _HIL_OR_TEST_PATH_RE = re.compile(
     r"(?:^|/)(?:tests?|live[-_]bench|hil|hw[-_]test|bench[-_]live|sim|cosim)/", re.IGNORECASE
 )
 _DEBUG_PROTO_RE = re.compile(
-    r"(?<![a-z0-9])(?:swd|jtag|swdio|swclk|dpidr|dpacc|apacc|dapabort|cmsis[-_]?dap|usbip|winusb|tinyusb|openocd|wMaxPacketSize|bulk.*zlp)(?![a-z0-9])",
+    r"(?<![a-z0-9])(?:swd|jtag|swdio|swclk|dpidr|dpacc|apacc|dapabort|adiv5|adiv6|rvdm|dtmcs|sbcs|progbuf|cmsis[-_]?dap|usbip|winusb|tinyusb|openocd|wMaxPacketSize|bulk.*zlp)(?![a-z0-9])",
     re.IGNORECASE,
 )
+_ARCH_QUERY_RE = re.compile(
+    r"(?<![a-z0-9])(?:architecture|sans[-_]?io|ring|pool|slot|epoch|teardown|backpressure|ipc|reactor)(?![a-z0-9])",
+    re.IGNORECASE,
+)
+_FORMAL_QUERY_RE = re.compile(
+    r"(?<![a-z0-9])(?:prove|z3|smt|tla\+?|tlc|formal|invariant|vacuity)(?![a-z0-9])",
+    re.IGNORECASE,
+)
+_ESP_QUERY_RE = re.compile(
+    r"(?<![a-z0-9])(?:esp[-_]?idf|esp32[a-z0-9]*|iram|gdma|usb[-_]?otg)(?![a-z0-9])",
+    re.IGNORECASE,
+)
+_SKIP_WALK_DIRS = {".git", "target", "node_modules", ".venv", "venvs", "__pycache__"}
 _ESP_IDF_RE = re.compile(
     r"\b(?:idf\.py|esp_err_t|IRAM_ATTR|DRAM_ATTR|ESP_ERROR_CHECK|MALLOC_CAP_DMA|USB[-_]?Serial/JTAG|GPIO_STRAP_REG|303A:1001|setRTS|setDTR|sdkconfig)\b"
 )
@@ -66,8 +79,9 @@ def route_domain_skills(
     changed_files: list[str],
     added_by_file: dict[str, list[tuple[int, str]]],
     triggered_gates: dict[str, list[dict[str, str]]],
+    query: str | None = None,
 ) -> list[dict[str, str]]:
-    """Deterministically map changed paths, added code, and gates to required SKILL.md names."""
+    """Deterministically map changed paths, added code, gates, and query text to SKILL.md names."""
     reasons: dict[str, list[str]] = {}
 
     def _want(skill: str, reason: str) -> None:
@@ -77,6 +91,37 @@ def route_domain_skills(
 
     if triggered_gates:
         _want("systems-architecture", f"gates triggered ({', '.join(sorted(triggered_gates))})")
+
+    if query and query.strip():
+        q = query.strip()
+        ql = q.lower()
+        ev = f"query: {q[:48]}"
+        if _ARCH_QUERY_RE.search(q):
+            _want("systems-architecture", ev)
+        if _FORMAL_QUERY_RE.search(q):
+            _want("formal-verification", ev)
+        if _SMT_Z3_RE.search(q) or re.search(r"(?<![a-z0-9])(?:z3|smt)(?![a-z0-9])", ql):
+            _want("smt-proof-z3", ev)
+        if re.search(r"(?<![a-z0-9])(?:tla\+?|tlc)(?![a-z0-9])", ql):
+            _want("protocol-model-checking", ev)
+        if _BENCH_PATH_RE.search(q) or _BENCH_CONTENT_RE.search(q):
+            _want("benchmark-checklist", ev)
+        if _DEBUG_PROTO_RE.search(q):
+            _want("embedded-usb-debug", ev)
+        if _ESP_IDF_RE.search(q) or _ESP_QUERY_RE.search(q):
+            _want("esp-idf-dev", ev)
+        if _FREERTOS_RE.search(q) or re.search(r"(?<![a-z0-9])freertos(?![a-z0-9])", ql):
+            _want("freertos-dev", ev)
+        if _ZEPHYR_RE.search(q) or re.search(r"(?<![a-z0-9])(?:zephyr|devicetree|kconfig)(?![a-z0-9])", ql):
+            _want("zephyr-dev", ev)
+        if _LINUX_RE.search(q) or re.search(r"(?<![a-z0-9])(?:linux|kernel|posix)(?![a-z0-9])", ql):
+            _want("linux-dev", ev)
+        if re.search(r"(?<![a-z0-9])(?:pcb|pinmux|board_spec|power_tree|derating)(?![a-z0-9])", ql):
+            _want("hardware-architecture", ev)
+        if re.search(r"(?<![a-z0-9])(?:ngspice|spice|impedance)(?![a-z0-9])", ql):
+            _want("pcb-cross-verification", ev)
+        if re.search(r"(?<![a-z0-9])kicad(?![a-z0-9])", ql):
+            _want("kicad-audit-gate", ev)
 
     for rel in sorted(changed_files):
         norm = rel.replace("\\", "/")
@@ -200,3 +245,284 @@ def write_triage_stamp(
     }
     dest.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
     return dest
+
+
+def _default_plugins_root() -> Path:
+    env_root = os.environ.get("AGY_PLUGINS_ROOT", "").strip()
+    if env_root:
+        return Path(env_root)
+    return Path(__file__).resolve().parents[4]
+
+
+def _load_plugin_enabled_map(plugins_root: Path) -> dict[str, bool]:
+    cfg_path = plugins_root.parent / "config.json"
+    if not cfg_path.is_file():
+        return {}
+    try:
+        data = json.loads(cfg_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+    plugins_cfg = data.get("plugins") if isinstance(data, dict) else None
+    if not isinstance(plugins_cfg, dict):
+        return {}
+    out: dict[str, bool] = {}
+    for name, entry in plugins_cfg.items():
+        if isinstance(entry, dict) and isinstance(entry.get("enabled"), bool):
+            out[name] = entry["enabled"]
+    return out
+
+
+def _term_matches_text(term: str, text_lower: str) -> bool:
+    tl = term.lower()
+    if not tl:
+        return False
+    return bool(re.search(rf"(?<![a-z0-9]){re.escape(tl)}(?![a-z0-9])", text_lower))
+
+
+def _path_matches_term(term: str, rel_lower: str) -> bool:
+    tl = term.lower()
+    if not tl:
+        return False
+    if tl.startswith("."):
+        return rel_lower.endswith(tl) or (f"{tl}/" in rel_lower)
+    if len(tl) >= 4:
+        return tl in rel_lower
+    return bool(re.search(rf"(?<![a-z0-9]){re.escape(tl)}(?![a-z0-9])", rel_lower))
+
+
+def _walk_matching_glob(base: Path, prefix: str, pattern: str, cap: int) -> list[str]:
+    hits: list[str] = []
+    for dirpath, dirnames, filenames in os.walk(base):
+        dirnames[:] = sorted(
+            d for d in dirnames if d not in _SKIP_WALK_DIRS and not d.lower().startswith("build")
+        )
+        for fname in sorted(filenames):
+            full = Path(dirpath) / fname
+            rel_sub = full.relative_to(base).as_posix()
+            rel_match = f"{prefix}/{rel_sub}" if prefix else rel_sub
+            if PurePosixPath(rel_match).match(pattern):
+                hits.append(full.resolve().as_posix())
+                if len(hits) >= cap:
+                    return hits
+    return hits
+
+
+def _resolve_workspace_glob(repo: Path, pattern: str, cap: int = 6) -> list[str]:
+    pat = pattern.replace("\\", "/").strip()
+    if not pat or pat.startswith("/") or ".." in PurePosixPath(pat).parts or ":" in pat:
+        return []
+    hits = _walk_matching_glob(repo, "", pat, cap)
+    if len(hits) < cap and "/" in pat:
+        top_dir = pat.split("/", 1)[0]
+        if top_dir and top_dir != "." and not any(ch in top_dir for ch in "*?["):
+            sib_dir = repo.parent / top_dir
+            if sib_dir.is_dir():
+                for item in _walk_matching_glob(sib_dir, top_dir, pat, cap - len(hits)):
+                    if item not in hits:
+                        hits.append(item)
+    return sorted(hits)[:cap]
+
+
+def _load_provider_entries(repo: Path, plugins_root: Path, is_enabled: Any) -> list[dict[str, Any]]:
+    manifest_paths: list[Path] = []
+    if plugins_root.is_dir():
+        for child in sorted(plugins_root.iterdir()):
+            if child.is_dir() and is_enabled(child.name):
+                cand = child / "kb_providers.json"
+                if cand.is_file():
+                    manifest_paths.append(cand)
+    repo_mount = repo / ".kb_mounts.json"
+    if repo_mount.is_file():
+        manifest_paths.append(repo_mount)
+    parent_mount = repo.parent / ".kb_mounts.json"
+    if (repo.parent / "AGENTS.md").is_file() and parent_mount.is_file():
+        manifest_paths.append(parent_mount)
+
+    entries: list[dict[str, Any]] = []
+    for mp in manifest_paths:
+        try:
+            data = json.loads(mp.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        provs = data.get("providers") if isinstance(data, dict) else None
+        if isinstance(provs, list):
+            entries.extend(item for item in provs if isinstance(item, dict) and item.get("id"))
+    return entries
+
+
+def resolve_knowledge_providers(
+    repo: Path,
+    changed_files: list[str],
+    added_by_file: dict[str, list[tuple[int, str]]],
+    query: str | None = None,
+    plugins_root: Path | None = None,
+) -> list[dict[str, Any]]:
+    """Zero-hop pre-resolver mapping diff/query signals to live MCPs and existing workspace files."""
+    repo = repo.resolve()
+    p_root = plugins_root.resolve() if plugins_root is not None else _default_plugins_root()
+    enabled_map = _load_plugin_enabled_map(p_root)
+
+    def _is_enabled(name: str) -> bool:
+        return (p_root / name).is_dir() and enabled_map.get(name, True) is not False
+
+    entries = _load_provider_entries(repo, p_root, _is_enabled)
+    if not entries:
+        return []
+
+    query_lower = (query or "").strip().lower()
+    query_tokens = set(re.findall(r"[a-z0-9][a-z0-9_+-]*", query_lower)) if query_lower else set()
+    changed_lower = [rel.replace("\\", "/").lower() for rel in changed_files]
+    added_blob = "\n".join(
+        text for rel in sorted(added_by_file) for _ln, text in added_by_file.get(rel, [])
+    ).lower()
+
+    results: list[dict[str, Any]] = []
+    seen_ids: set[str] = set()
+    for entry in entries:
+        pid = str(entry["id"])
+        if pid in seen_ids:
+            continue
+        reasons: list[str] = []
+        if query_lower:
+            for tag in entry.get("query_tags", []):
+                tl = str(tag).lower()
+                if tl in query_tokens or ((" " in tl or "-" in tl) and tl in query_lower):
+                    reasons.append(f"query:{tag}")
+                    break
+            if not reasons:
+                for term in [*entry.get("match_paths", []), *entry.get("match_tokens", [])]:
+                    if _term_matches_text(str(term), query_lower):
+                        reasons.append(f"query:{term}")
+                        break
+        for rel_l in changed_lower:
+            if any(_path_matches_term(str(mp), rel_l) for mp in entry.get("match_paths", [])):
+                reasons.append(rel_l)
+                break
+        if added_blob and len(reasons) < 2:
+            for tok in entry.get("match_tokens", []):
+                if _term_matches_text(str(tok), added_blob):
+                    reasons.append(f"token:{tok}")
+                    break
+        if not reasons:
+            continue
+
+        resolved_sources: list[dict[str, Any]] = []
+        for src in entry.get("sources", []):
+            if not isinstance(src, dict):
+                continue
+            plugin_name = src.get("plugin")
+            if isinstance(plugin_name, str) and not _is_enabled(plugin_name):
+                continue
+            kind = src.get("kind")
+            if kind == "local_script" and isinstance(plugin_name, str):
+                paths = [
+                    (p_root / plugin_name / s).resolve().as_posix()
+                    for s in src.get("scripts", [])
+                    if isinstance(s, str) and (p_root / plugin_name / s).is_file()
+                ]
+                if paths:
+                    resolved_sources.append({"kind": kind, "plugin": plugin_name, "paths": paths})
+            elif kind == "workspace_glob":
+                found: list[str] = []
+                for g in src.get("globs", []):
+                    if isinstance(g, str):
+                        for fp in _resolve_workspace_glob(repo, g):
+                            if fp not in found:
+                                found.append(fp)
+                if found:
+                    resolved_sources.append({"kind": kind, "paths": found[:10]})
+            elif kind in {"mcp_repo", "mcp_tool", "local_compile_db"}:
+                resolved_sources.append(dict(src))
+
+        seen_ids.add(pid)
+        results.append(
+            {
+                "id": pid,
+                "title": str(entry.get("title", pid)),
+                "matched_by": ", ".join(reasons[:3]),
+                "resolved_sources": resolved_sources,
+                "unanchored_stop": str(entry.get("unanchored_stop", "[BLOCKED_SPEC_UNANCHORED]")),
+            }
+        )
+    return results
+
+
+def format_routing_and_kb_lines(report: dict[str, Any]) -> list[str]:
+    """Render routed skills, paired lifecycle hints, and zero-hop knowledge sources."""
+    lines: list[str] = []
+    routed = report.get("routed_skills") or []
+    if routed:
+        lines.append("")
+        lines.append("Required Domain Skills to Read (read_file before judging/committing):")
+        for item in routed:
+            lines.append(f"  - `{item['skill']}` ({item['evidence']})")
+    paired = report.get("paired_lifecycle_hints") or []
+    if paired:
+        lines.append("")
+        lines.append("Paired Lifecycle Counterparts to Inspect Together:")
+        for hint in paired:
+            lines.append(f"  - {hint}")
+    kb_sources = report.get("knowledge_sources") or []
+    if kb_sources:
+        lines.append("")
+        lines.append("Mounted Authoritative Knowledge Sources (0-hop direct — query before guessing):")
+        for kb in kb_sources:
+            lines.append(f"  - [{kb['id']}] {kb['title']} (matched: {kb['matched_by']})")
+            for src in kb.get("resolved_sources", []):
+                kind = src.get("kind")
+                if kind == "mcp_repo":
+                    targets = ", ".join(src.get("targets", []))
+                    lines.append(f"      * mcp_repo `{src.get('server', '')}` -> {targets}")
+                elif kind == "mcp_tool":
+                    lines.append(f"      * mcp_tool `{src.get('server', '')}` ({src.get('detail', '')})")
+                elif kind == "local_compile_db":
+                    servers = ", ".join(src.get("servers", []))
+                    lines.append(f"      * local_compile_db `{servers}` ({src.get('detail', '')})")
+                elif kind == "local_script":
+                    joined = ", ".join(f"`{p}`" for p in src.get("paths", []))
+                    lines.append(f"      * local_script {joined}")
+                elif kind == "workspace_glob":
+                    joined = ", ".join(f"`{p}`" for p in src.get("paths", []))
+                    lines.append(f"      * workspace_file {joined}")
+            lines.append(f"      * if uncovered: {kb['unanchored_stop']}")
+    return lines
+
+
+def format_human_report_body(
+    report: dict[str, Any],
+    gate_pass_criteria: dict[str, str],
+    summarize_fn: Any,
+) -> str:
+    """Format full human-readable triage report including routing, KB sources, and Gate Receipt."""
+    gates = report["triggered_gates"]
+    lines = [
+        f"diff_gate_triage: {len(report['changed_files'])} changed file(s), "
+        f"{len(gates)} gate(s) triggered",
+        *format_routing_and_kb_lines(report),
+    ]
+    if not gates:
+        lines.append("No high-risk diff triggers detected; run standard targeted unit tests.")
+        if not report["changed_files"]:
+            lines.append(
+                "Note: 0 changed files detected; pass --base <rev> (e.g. HEAD~1) for "
+                "already-committed changes or --all-files for a full-repo audit."
+            )
+        return "\n".join(lines)
+
+    lines.extend(["", "Triggered Gates:"])
+    for gid, hits in gates.items():
+        for h in hits:
+            lines.append(f"  - [{gid}] {h['reason']} ({h['evidence']})")
+    lines.extend(["", "Pass Criteria (all triggered gates MUST satisfy before PASS):"])
+    for gid in gates:
+        if gid in gate_pass_criteria:
+            lines.append(f"  - [{gid}] {gate_pass_criteria[gid]}")
+    lines.extend([
+        "",
+        "Mandatory Gate Receipt (fill Proof & Verdict before commit/done):",
+        "| Gate | Verdict | Command / file:line Proof |",
+        "| :--- | :--- | :--- |",
+    ])
+    for gid, hits in gates.items():
+        lines.append(f"| {gid} | PENDING | {summarize_fn(gid, hits)} |")
+    return "\n".join(lines)

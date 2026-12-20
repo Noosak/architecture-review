@@ -19,7 +19,7 @@ Design from first principles for boundary purity, deterministic execution, and p
 ## 2. Pre-Code Verification Gate (`Abstract -> Prove -> Measure -> Implement`)
 
 Before coding a new subsystem, protocol change, resource redesign, or cross-layer refactor:
-1. **Abstract design & budgets**: Specify throughput/latency/memory limits, `1-to-N` entity scaling budget (`Reactor(M)`/bounded-pool worker ceiling, OS handle reuse, `0-Hz` idle wakeup rate, and per-frame alloc/syscall budget), canonical data shapes, ownership/epoch lifecycles, trust boundaries, and invariants.
+1. **Abstract design & budgets**: Specify throughput/latency/memory limits, `1-to-N` entity scaling budget (`Reactor(M)`/bounded-pool worker ceiling, OS handle reuse, `0-Hz` idle wakeup rate, and per-frame alloc/syscall budget), canonical data shapes, ownership/epoch lifecycles, trust boundaries, and invariants. Run `<skill_dir>/scripts/diff_gate_triage.py --repo <repo> --query "<topic>"` to resolve mounted upstream reference repos/MCPs and raw local specs (`kb_providers.json`) in one pass.
 2. **Pre-split contract freeze**: Freeze shared lower-level interfaces (`1:1` owner per resource/state, profile visibility) before spawning parallel workstreams.
 3. **Formal boundary pre-verification**: Verify layer DAG (`L0..LN`, `A ⊥ B`), Z3 bit-vector/bounds across all negotiated runtime granularities, and TLA+ concurrency (including epoch fencing and teardown drain ordering).
 4. **Empirical check before expansion**: Run a minimal controlled experiment (`benchmark-checklist`) on quantitative forks first, identifying the true limiter and boundary regimes tested.

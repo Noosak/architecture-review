@@ -583,6 +583,30 @@ class ArchitectureReviewSelfTest(unittest.TestCase):
             cg18_c = gates_c.get("CG-18", [])
             self.assertTrue(any("tests/test_undef.c:4" in h["evidence"] and "NDEBUG" in h["reason"] for h in cg18_c), cg18_c)
 
+    def test_py_kwonly_and_posonly_separators_not_counted_as_params(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            subprocess.run(["git", "-C", str(repo), "init"], check=True, stdout=subprocess.PIPE)
+            subprocess.run(["git", "-C", str(repo), "config", "user.name", "Test"], check=True)
+            subprocess.run(["git", "-C", str(repo), "config", "user.email", "t@example.invalid"], check=True)
+            (repo / "src").mkdir()
+            (repo / "src" / "arity.py").write_text(
+                "def seven_params(root, /, a, *, b, c, d, e, f):\n    return root\n\n"
+                "def eight_params(root, /, a, *, b, c, d, e, f, g):\n    return root\n",
+                encoding="utf-8",
+                newline="\n",
+            )
+            proc = subprocess.run(
+                [sys.executable, "-B", str(CANONICAL_TRIAGE_PY), "--repo", str(repo), "--all-files", "--json"],
+                check=True,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+            )
+            cg01 = json.loads(proc.stdout)["triggered_gates"].get("CG-01", [])
+            self.assertFalse(any("src/arity.py:1" in h["evidence"] for h in cg01), cg01)
+            self.assertTrue(any("src/arity.py:4" in h["evidence"] and "High-arity" in h["reason"] for h in cg01), cg01)
+
 
 if __name__ == "__main__":
     unittest.main()
