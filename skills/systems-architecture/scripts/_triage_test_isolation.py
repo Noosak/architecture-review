@@ -82,8 +82,8 @@ def test_isolation_defects(
     if is_test:
         has_scoping = bool(_TEMP_SCOPING_RE.search(joined_code))
         for lineno, line in enumerate(code_lines, 1):
-            masked_ln = masked_lines[lineno - 1] if lineno <= len(masked_lines) else line
-            if _BIND_CALL_RE.search(masked_ln) or _BIND_CALL_RE.search(line):
+            target_ln = masked_lines[lineno - 1] if (masked_lines and lineno <= len(masked_lines)) else line
+            if _BIND_CALL_RE.search(target_ln):
                 m_port = _FIXED_LOOPBACK_PORT_RE.search(line)
                 if m_port and 1 <= int(m_port.group(1)) <= 65535:
                     defects.append((
@@ -99,7 +99,7 @@ def test_isolation_defects(
                     "Hardcoded unscoped temp or named-pipe path in test; "
                     "use per-run TempDir/tempfile or PID/UUID-scoped names for parallel safety",
                 ))
-            if _UNCOND_TEST_SKIP_RE.search(line):
+            if _UNCOND_TEST_SKIP_RE.search(target_ln):
                 defects.append((
                     "CG-18",
                     lineno,

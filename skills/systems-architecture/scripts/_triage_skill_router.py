@@ -15,7 +15,7 @@ from typing import Any
 STAMP_DIR_NAME = "agy_triage_stamps"
 
 _BENCH_CONTENT_RE = re.compile(
-    r"\b(?:THROUGHPUT|MB/s|KB/s|GB/s|MiB/s|KiB/s|PPS|latency|p99|p95|p50|benchmark|elapsed_ms)\b",
+    r"(?<![a-z0-9])(?:THROUGHPUT|MB/s|KB/s|GB/s|MiB/s|KiB/s|PPS|latency|p99|p95|p50|benchmark|elapsed_ms)(?![a-z0-9])",
     re.IGNORECASE,
 )
 _BENCH_PATH_RE = re.compile(r"(?:bench|perf|throughput)", re.IGNORECASE)
