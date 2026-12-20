@@ -21,14 +21,14 @@ Before spawning reviewers, state the intent in one clear paragraph from the user
 
 ## Step 3. Spawn Reviewers
 
-For full-repo or multi-subsystem audits (`>= 4` subsystems), run `diff_gate_triage.py --repo <repo> --all-files` upfront and shard read-only review across `3–4` disjoint domain/layer reviewers (`<= 5` modules per shard) plus `1` formal/build-gate reviewer instead of single-context skimming.
+Run `<systems-architecture-skill-dir>/scripts/diff_gate_triage.py --repo <repo>` upfront on **every** review (`--base <rev>` for committed branch diffs; `--all-files` when auditing `>= 4` subsystems). For full-repo or multi-subsystem audits (`>= 4` subsystems), shard read-only review across `3–4` disjoint domain/layer reviewers (`<= 5` modules per shard) plus `1` formal/build-gate reviewer instead of single-context skimming.
 
 Launch 2 independent read-only reviewers in parallel for focused diffs (e.g., via read-only research subagents or parallel verifier workers):
 
 - **Reviewer A (Deep correctness & architecture)**: `Model: "inherit"` (focus on invariants, concurrency/teardown/epoch safety, boundary contracts, and hot-path determinism).
 - **Reviewer B (Adversarial edge cases & regression modes)**: `Model: "inherit"` by default (focus on regression paths, error-taxonomy preservation, input/security bounds, test falsifiability, and maintainability traps; pass another model only if the user explicitly requests cross-model review or inside `/swarm`).
 
-Read `references/reviewer-prompt.md`, `references/rubric.md`, and `references/code-quality-review.md`, and fill in the template for every reviewer with the stated intent, the diff or file contents, and both rubrics.
+Read `references/reviewer-prompt.md`, `references/rubric.md`, and `references/code-quality-review.md`, and fill in the template for every reviewer with the stated intent, the diff or file contents, the `diff_gate_triage.py` output (`{TRIAGE_OUTPUT}`), the `1–3` routed domain `SKILL.md` paths matching the touched files (`{ROUTED_SKILL_PATHS}` from `AGENTS.md` / domain routing tables), and both rubrics.
 
 **Optional Domain Lens (High-Risk Systems Changes Only)**: When the diff crosses repository/protocol wire boundaries or touches hot-path memory/latency budgets, append one short domain checklist to Reviewer A's prompt covering: (1) cross-repo wire/ABI compatibility, (2) bounded queues/allocations/memory budgets, and (3) link to any anchored Z3/TLA+ invariants (`arch-boundary-audit`) or `blast-radius` proof ladder gaps. Skip this lens for routine local edits.
 
