@@ -41,3 +41,9 @@ For each fact the change's safety depends on, push it as far down this list as i
 - **Confirmed risks.** How each breaks, `file:line`, likelihood/severity, and how to verify or mitigate.
 - **Cleared.** What you checked and why it is safe.
 - **Before merging.** The cheapest targeted test or repro that catches the real risk.
+
+## Boundary & Stop Conditions
+
+- **Out of boundary**: Static caller tracing stops at dynamic dispatch, external binaries, third-party services, or physical hardware not executable in the local environment.
+- **Forbidden wrong defaults**: Never invent callers or API behavior from memory, downgrade unproven claims to `safe`, or treat proof-ladder level 1 (`"you said so"`) as verification.
+- **Fail-closed stop**: Mark unreachable external boundaries explicitly as **unproven** (`[BLOCKED_MISSING_PREREQ]` or `[OUT_OF_BOUNDARY]`) with the exact minimal check needed.

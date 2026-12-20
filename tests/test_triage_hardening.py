@@ -638,6 +638,40 @@ class TriageHardeningTest(unittest.TestCase):
             self.assertFalse(any("good_cosim.rs" in h["evidence"] for h in cg18), cg18)
             self.assertFalse(any(h["evidence"].startswith("tools/live-bench/locked_hil.py") for h in cg18), cg18)
 
+    def test_silent_skip_and_missing_tool_fake_pass_detectors(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            _init_repo(repo)
+            (repo / "tests").mkdir()
+            (repo / "scripts").mkdir()
+            _git(repo, "add", "-A")
+            _git(repo, "commit", "--allow-empty", "-m", "base")
+
+            (repo / "tests" / "test_skip.rs").write_text(
+                "#[test]\n#[ignore]\nfn skipped_case() {}\n",
+                encoding="utf-8",
+            )
+            (repo / "tests" / "test_skip_py.py").write_text(
+                "import pytest\ndef test_a():\n    pytest.skip('missing')\n",
+                encoding="utf-8",
+            )
+            (repo / "scripts" / "verify_bad.py").write_text(
+                "import shutil, sys\nif shutil.which('cbmc') is None:\n    sys.exit(0)\n",
+                encoding="utf-8",
+            )
+            (repo / "scripts" / "verify_good.py").write_text(
+                "import shutil, sys\nif shutil.which('cbmc') is None:\n    print('PARTIAL / UNVERIFIED')\n    sys.exit(0)\n",
+                encoding="utf-8",
+            )
+
+            gates = json.loads(_run_triage(repo, "--json").stdout)["triggered_gates"]
+            cg18 = gates.get("CG-18", [])
+            cg17 = gates.get("CG-17", [])
+            self.assertTrue(any(h["evidence"] == "tests/test_skip.rs:2" for h in cg18), cg18)
+            self.assertTrue(any(h["evidence"] == "tests/test_skip_py.py:3" for h in cg18), cg18)
+            self.assertTrue(any(h["evidence"] == "scripts/verify_bad.py:2" for h in cg17), cg17)
+            self.assertFalse(any(h["evidence"].startswith("scripts/verify_good.py:") for h in cg17), cg17)
+
 
 if __name__ == "__main__":
     unittest.main()

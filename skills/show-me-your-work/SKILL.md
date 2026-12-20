@@ -50,3 +50,9 @@ Before handing back a long unattended run, verify the log matches reality by che
 ## Independent review of the trail
 
 For high-stakes or overnight runs, launch an independent read-only subagent to audit the TSV trail against the transcript and flag weak evidence, skipped verification, or risky choices. End your final reply with a brief **Attention** section listing any flags (or `No flags`).
+
+## Boundary & Stop Conditions
+
+- **Out of boundary**: An append-only TSV log records decisions and evidence pointers; it does not verify that referenced tests or designs are themselves correct.
+- **Forbidden wrong defaults**: Never fabricate rows, rewrite/delete prior entries to hide mistakes, or insert prose paragraphs/unresolvable paths into `evidence`.
+- **Fail-closed stop**: If transcript/log reconciliation finds missing or unresolvable evidence, append a correction row or stop and flag **`[BLOCKED_SPEC_UNANCHORED]`** / **Attention** instead of claiming clean audit.

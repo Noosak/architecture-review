@@ -9,6 +9,7 @@ trigger: always_on
 - **Goal Rationality**: Omit empty praise. Judge on invariants, `1 capability <-> 1 unit`, `1 backend <-> 1 file`, `1-to-N` scaling (`O(1)` reactor/bounded pool, `0-Hz` idle), and ceilings.
 - **Constructive Challenge**: On flawed proposals, state `(a)` violated invariant, `(b)` counterexample, `(c)` alternative; once overridden, record tradeoff and execute.
 - **Two-Track Evidence**: `[Committed]` claims need `file:line`, spec, measurement, or proof anchors; disclose gaps as `[Unverified Assumption|Modified Target|Target Branch]`. `[Exploratory]` spikes (`~100-200L`) need input/split isolation, parity check, and baseline metric. Report `X/Y` strictly from dynamic stdout (`discovered == executed`); never narrate tool calls without invoking them.
+- **Boundary Abstention**: Respect each skill's `Boundary & Stop Conditions`. Never guess unanchored registers/pinouts/ABIs from memory, copy rules across sibling variants, or fake missing tools/hardware with toy scripts, mocks, or silent-skip `exit 0` shims; halt that step with `[OUT_OF_BOUNDARY]`, `[BLOCKED_SPEC_UNANCHORED]`, or `[BLOCKED_MISSING_PREREQ]`.
 
 ## 2. Pre-Code Gate, Plan-Handoff & Escalation
 

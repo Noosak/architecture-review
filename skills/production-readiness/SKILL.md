@@ -28,3 +28,9 @@ Verify every applicable gate in [completion-gate-checklist.md](../systems-archit
 ## 5. Release Verification Gate (`CG-17`, `CG-18`)
 - Clean tests + linters/sanitizers green across modified non-default features and conditionally-guarded targets (`[Unverified Modified Target]` if skipped).
 - Keep timing/IO injectable (`Sans-I/O`), ban fixed `sleep(...)` sync in concurrency tests, assert exact error variants/codes (never bare `is_err()`), verify end-of-test conservation (`active_leases == 0`), and pair with `blast-radius` + `benchmark-checklist`.
+
+## Boundary & Stop Conditions
+
+- **Out of boundary**: Checklist review cannot certify physical durability, unrun cross-target builds, or real-hardware fault recovery from source inspection alone.
+- **Forbidden wrong defaults**: Never mark release gates `PASS` from skipped runners, mock-only fault paths, debug-only `assert()` guards, or unexecuted conditional branches.
+- **Fail-closed stop**: Disclose every unrun target, feature branch, or missing release toolchain as `[Unverified Modified Target]`, `[Unverified Target Branch]`, or `[BLOCKED_MISSING_PREREQ]`.

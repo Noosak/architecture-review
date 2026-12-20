@@ -30,3 +30,9 @@ For a quick ballpark the user asked for, one run is enough. Still check question
 - Lead with the verdict: **faster**, **slower**, **no measurable difference**, or **inconclusive**.
 - Give the number with its unit, the run count, the median and range, and the limiter. For example: "p50 41 ms -> 33 ms, median of 7 runs per side (range 32-35 ms after), bound by single-core serialization."
 - Call the verdict **inconclusive** when you claim a difference but cannot name the limiter, when a side ran untuned, or when you could not check questions 4 and 7. Name the gap explicitly.
+
+## Boundary & Stop Conditions
+
+- **Out of boundary**: Cannot infer speedup, bottleneck, or regression verdicts from code reading, synthetic no-op loops, or untuned debug builds.
+- **Forbidden wrong defaults**: Never report throughput without checking trailing status codes and payload equality, omit run count/median/range on comparisons, or extrapolate past physical link/CPU ceilings.
+- **Fail-closed stop**: Emit **`inconclusive`** (`[BLOCKED_MISSING_PREREQ]` / `[OUT_OF_BOUNDARY]`) whenever the limiter, tuning parity, error count, or real work execution could not be verified.

@@ -38,6 +38,7 @@ Inspect callers, callees, and sibling modules before judging:
 - Falsifiable oracles & conservation (`CG-18`): assert exact error variants/codes (never bare `is_err()`), end-of-test conservation (`active_leases == 0`, `bytes_sent == bytes_verified`), and shared real fixtures rather than symmetric mocks.
 - Minimal-profile & split separation (`CG-15`, `CG-16`): resolved minimal dependency graph excludes optional heavy deps, minimal help matches behavior, and split binaries are distinct artifacts.
 - Diff-to-gate & branch reachability (`CG-17`): run touched conditional features, cross-target branches, and modified build/audit scripts end-to-end (`[Unverified Modified Target]` / `[Unverified Target Branch]` if skipped); sync docs and formal anchors.
+- Execution-hallucination & fake-pass shortcuts (`CG-17`, `CG-18`): flag unanchored cross-variant magic register/pin/ABI guesses (`[BLOCKED_SPEC_UNANCHORED]`), mock-only or toy-script substitutes for missing real solvers/hardware, and silent test skips or missing-tool `exit 0` fake passes.
 
 ## Complexity Budget
 

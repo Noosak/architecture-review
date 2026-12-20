@@ -60,3 +60,9 @@ Before implementing a non-trivial fork, write a brief ADR covering: (1) Context 
 ## 7. Pre-Commit Completion Gate (No Receipt = Incomplete)
 
 Locate `scripts/diff_gate_triage.py` next to this `SKILL.md` (`<skill_dir>/scripts/diff_gate_triage.py`), run `python3` (or `python`) `-B "<skill_dir>/scripts/diff_gate_triage.py" --repo <repo>`, verify every triggered gate in [references/completion-gate-checklist.md](./references/completion-gate-checklist.md) (`CG-01`..`CG-18`), and output the **Gate Receipt** table before committing or finishing (disclosing skipped targets as `[Unverified Modified Target]` / `[Unverified Target Branch]`).
+
+## Boundary & Stop Conditions
+
+- **Out of boundary**: Architecture design and contract gates do not invent vendor register maps, PCB/RF physics, or unmeasured capacity limits.
+- **Forbidden wrong defaults**: Never accept silent compatibility shims on Tier-2 rolling wires, chop cohesive single-owner state machines to chase line caps, or pass bare `"Run CG-01..CG-18"` stubs instead of concrete commands.
+- **Fail-closed stop**: Stop coding and emit `[ESCALATE_TO_PLANNER]` when `0->1` cross-layer invariants conflict, or `[BLOCKED_SPEC_UNANCHORED]` when external protocol/hardware contracts are missing.

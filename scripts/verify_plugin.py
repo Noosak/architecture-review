@@ -51,6 +51,26 @@ def _repo_files(root: Path) -> list[Path]:
     )
 
 
+BOUNDARY_HEADING = "## Boundary & Stop Conditions"
+BOUNDARY_STOP_TOKENS = (
+    "[OUT_OF_BOUNDARY]",
+    "[BLOCKED_SPEC_UNANCHORED]",
+    "[BLOCKED_MISSING_PREREQ]",
+    "[ESCALATE_TO_PLANNER]",
+    "PARTIAL / UNVERIFIED",
+)
+
+
+def _check_boundary_section(skill_md: Path, rel: str) -> list[str]:
+    text = skill_md.read_text(encoding="utf-8", errors="replace")
+    errs: list[str] = []
+    if BOUNDARY_HEADING not in text:
+        errs.append(f"missing '{BOUNDARY_HEADING}' section in {rel}")
+    elif not any(tok in text for tok in BOUNDARY_STOP_TOKENS):
+        errs.append(f"missing canonical stop token in {rel}")
+    return errs
+
+
 def check_repo_budgets(root: Path) -> list[str]:
     errors: list[str] = []
     agents_path = root / "rules" / "AGENTS.md"
@@ -89,6 +109,12 @@ def check_repo_budgets(root: Path) -> list[str]:
             line_count = len(item.read_text(encoding="utf-8", errors="replace").splitlines())
             if line_count >= PY_MAX_LINES:
                 errors.append(f"Python file too large ({line_count} >= {PY_MAX_LINES} lines): {rel}")
+
+    skills_dir = root / "skills"
+    if skills_dir.is_dir():
+        for skill_md in sorted(skills_dir.glob("*/SKILL.md")):
+            rel = skill_md.relative_to(root).as_posix()
+            errors.extend(_check_boundary_section(skill_md, rel))
 
     if not (root / "CONTRIBUTING.md").is_file():
         errors.append("missing CONTRIBUTING.md")
@@ -142,9 +168,18 @@ def main() -> int:
             print(f"  - {err}", file=sys.stderr)
         return 2
 
+    clean_env = {
+        k: v for k, v in os.environ.items()
+        if k not in {
+            "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE",
+            "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+            "GIT_COMMON_DIR", "GIT_PREFIX",
+        }
+    }
     test_proc = subprocess.run(
         [sys.executable, "-B", "-m", "unittest", "discover", "-s", str(REPO_ROOT / "tests"), "-v"],
         cwd=str(REPO_ROOT),
+        env=clean_env,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         text=True,

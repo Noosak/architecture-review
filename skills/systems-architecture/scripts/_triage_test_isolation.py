@@ -1,4 +1,4 @@
-"""Parallel & multi-agent test conflict-isolation triage checks (CG-18)."""
+"""Parallel test conflict-isolation & fake-pass/skip triage checks (CG-17, CG-18)."""
 
 from __future__ import annotations
 
@@ -33,6 +33,15 @@ _HOST_LOCK_RE = re.compile(
     r"(?:\bflock\b|\bmsvcrt\.locking\b|\bFileLock\b|\bhil_lock\b|"
     r"\bbench_lock\b|System\.Threading\.Mutex|\bfcntl\.lockf\b|\bO_EXCL\b)"
 )
+_UNCOND_TEST_SKIP_RE = re.compile(
+    r"(?:#\[\s*ignore\b|@\s*unittest\.skip\b|\bpytest\.skip\s*\(|\bGTEST_SKIP\s*\()"
+)
+_GATE_SCRIPT_STEM_RE = re.compile(r"(?:verify|gate|check|audit)", re.IGNORECASE)
+_TOOL_PROBE_RE = re.compile(r"(?:\bshutil\.which\s*\(|\bcommand\s+-v\b|\bGet-Command\b)")
+_EXIT_ZERO_RE = re.compile(r"(?:\breturn\s+0\b|\bsys\.exit\s*\(\s*0\s*\)|\bexit\s+0\b)")
+_EXPLICIT_PARTIAL_RE = re.compile(
+    r"(?:PARTIAL|UNVERIFIED|allow_missing|skip_external)", re.IGNORECASE
+)
 
 
 def _strip_line_comments(suffix: str, raw_lines: list[str]) -> list[str]:
@@ -58,17 +67,19 @@ def _strip_line_comments(suffix: str, raw_lines: list[str]) -> list[str]:
 def test_isolation_defects(
     rel_path: str, raw_lines: list[str], masked_lines: list[str]
 ) -> list[tuple[str, int, str]]:
-    """Flag parallel-test port/path collisions and unlocked physical HIL access."""
+    """Flag parallel-test collisions, unlocked HIL access, skips, and fake-green gates."""
     norm = rel_path.replace("\\", "/")
-    suffix = Path(norm).suffix.lower()
+    p = Path(norm)
+    suffix = p.suffix.lower()
     if not raw_lines:
         return []
 
     code_lines = _strip_line_comments(suffix, raw_lines)
     joined_code = "\n".join(code_lines)
     defects: list[tuple[str, int, str]] = []
+    is_test = is_test_path(norm)
 
-    if is_test_path(norm):
+    if is_test:
         has_scoping = bool(_TEMP_SCOPING_RE.search(joined_code))
         for lineno, line in enumerate(code_lines, 1):
             masked_ln = masked_lines[lineno - 1] if lineno <= len(masked_lines) else line
@@ -88,6 +99,13 @@ def test_isolation_defects(
                     "Hardcoded unscoped temp or named-pipe path in test; "
                     "use per-run TempDir/tempfile or PID/UUID-scoped names for parallel safety",
                 ))
+            if _UNCOND_TEST_SKIP_RE.search(line):
+                defects.append((
+                    "CG-18",
+                    lineno,
+                    "Skipped/ignored test annotation added; verify gates fail closed or disclose "
+                    "[Unverified ...] rather than silent green skip",
+                ))
 
     if _HIL_PATH_RE.search(norm) and suffix in {".py", ".ps1"}:
         if not _HOST_LOCK_RE.search(joined_code):
@@ -100,5 +118,20 @@ def test_isolation_defects(
                         "acquire an exclusive lock (<temp>/hil_<target>.lock) before opening hardware buses",
                     ))
                     break
+
+    if not is_test and suffix in {".py", ".sh", ".ps1"} and _GATE_SCRIPT_STEM_RE.search(p.stem):
+        total = len(code_lines)
+        for idx, line in enumerate(code_lines):
+            if not _TOOL_PROBE_RE.search(line):
+                continue
+            lookahead = "\n".join(code_lines[idx : min(total, idx + 5)])
+            context = "\n".join(code_lines[idx : min(total, idx + 6)])
+            if _EXIT_ZERO_RE.search(lookahead) and not _EXPLICIT_PARTIAL_RE.search(context):
+                defects.append((
+                    "CG-17",
+                    idx + 1,
+                    "Silent exit-0 fallback on missing tool in gate script; "
+                    "fail closed non-zero or require explicit opt-out printing PARTIAL / UNVERIFIED",
+                ))
 
     return defects
