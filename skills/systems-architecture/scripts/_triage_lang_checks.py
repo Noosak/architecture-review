@@ -9,6 +9,7 @@ from pathlib import Path
 from _code_masker import (
     C_CTRL_KEYWORDS, C_SOURCE_EXTENSIONS, _match_delim,
     _split_top_level_commas, _split_top_level_params, _tokenize_rust_masked,
+    is_test_path,
 )
 
 C_HEADER_EXTENSIONS = {".h", ".hpp", ".hh", ".hxx"}
@@ -391,6 +392,17 @@ _PS1_OS_GUARD_RE = re.compile(
     re.IGNORECASE,
 )
 _CG17_RUNTIME_EXTS = (".ps1", ".sh", ".py", ".yml", ".yaml", ".cmake")
+_COMPILER_INVOCATION_RE = re.compile(
+    r"(?:^|[;&|(\s])(?:&\s*)?(?:[A-Za-z0-9_./\\:-]*[\\/])?(?:clang(?:\+\+)?|gcc|g\+\+|cl)(?:\.exe)?(?=$|[\s;&|)])",
+    re.IGNORECASE,
+)
+_COMPILER_PROBE_RE = re.compile(r"(?:--version|\s-v(?:\s|$)|-dumpmachine|-dumpversion)", re.IGNORECASE)
+_TEST_C_SRC_RE = re.compile(
+    r"(?:^|[\s'\"/\\])(?:test_[^\s'\"]*\.(?:c|cc|cpp|cxx)|[^\s'\"]*_test\.(?:c|cc|cpp|cxx))\b",
+    re.IGNORECASE,
+)
+_TEST_SCRIPT_STEM_RE = re.compile(r"(?:^|[-_])(?:tests?|sil|suite)(?:[-_]|$)", re.IGNORECASE)
+_COMPILER_OUTPUT_FLAG_RE = re.compile(r"(?:\s-o\s|/Fe:|\.exe\b)", re.IGNORECASE)
 
 
 def _strip_ps1_line_comment(line: str) -> str:
@@ -422,6 +434,65 @@ def _strip_ps1_line_comment(line: str) -> str:
                 in_dq = True
         i += 1
     return line
+
+
+def _strip_sh_line_comment(line: str) -> str:
+    """Drop an unquoted shell `#` line comment while keeping shebangs and quotes intact."""
+    if line.startswith("#!"):
+        return ""
+    in_sq = False
+    in_dq = False
+    i = 0
+    n = len(line)
+    while i < n:
+        ch = line[i]
+        if in_sq:
+            if ch == "'":
+                in_sq = False
+        elif in_dq:
+            if ch == "\\" and i + 1 < n:
+                i += 2
+                continue
+            if ch == '"':
+                in_dq = False
+        else:
+            if ch == "\\" and i + 1 < n:
+                i += 2
+                continue
+            if ch == "#":
+                return line[:i]
+            if ch == "'":
+                in_sq = True
+            elif ch == '"':
+                in_dq = True
+        i += 1
+    return line
+
+
+def script_compiler_loop_defects(rel_path: str, raw_lines: list[str]) -> list[tuple[int, str]]:
+    """Detect ad-hoc C/C++ compiler invocations inside `.sh`/`.ps1` test scripts."""
+    suffix = Path(rel_path).suffix.lower()
+    if suffix == ".ps1":
+        stripped = [_strip_ps1_line_comment(ln) for ln in raw_lines]
+    elif suffix == ".sh":
+        stripped = [_strip_sh_line_comment(ln) for ln in raw_lines]
+    else:
+        return []
+    is_runner = is_test_path(rel_path) or bool(_TEST_SCRIPT_STEM_RE.search(Path(rel_path).stem))
+    defects: list[tuple[int, str]] = []
+    for lineno, code in enumerate(stripped, 1):
+        m_cc = _COMPILER_INVOCATION_RE.search(code)
+        if not m_cc:
+            continue
+        rest = code[m_cc.end():]
+        if _COMPILER_PROBE_RE.search(rest):
+            continue
+        if _TEST_C_SRC_RE.search(rest) or (is_runner and _COMPILER_OUTPUT_FLAG_RE.search(rest)):
+            defects.append((
+                lineno,
+                "Ad-hoc C/C++ compiler invocation in test script; migrate to build-integrated CMake + CTest runner",
+            ))
+    return defects
 
 
 def ps1_script_defects(raw_lines: list[str]) -> list[tuple[int, str]]:

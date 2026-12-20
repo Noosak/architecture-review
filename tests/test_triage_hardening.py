@@ -366,6 +366,106 @@ class TriageHardeningTest(unittest.TestCase):
         self.assertIn("tests/run.ps1", receipt_line)
         self.assertIn("tools/run.sh", receipt_line)
 
+    def test_crlf_to_lf_normalization_avoids_false_positive_added_lines(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            _init_repo(repo)
+            _git(repo, "config", "core.autocrlf", "false")
+            (repo / "src").mkdir()
+            crlf_src = (
+                b"pub fn f(dur: std::time::Duration) {\r\n"
+                b"    let _ = send_pkt();\r\n"
+                b"    std::thread::sleep(dur);\r\n"
+                b"}\r\n"
+            )
+            (repo / "src" / "keep.rs").write_bytes(crlf_src)
+            _git(repo, "add", "-A")
+            _git(repo, "commit", "-m", "crlf base")
+
+            (repo / "src" / "keep.rs").write_bytes(crlf_src.replace(b"\r\n", b"\n"))
+            payload = json.loads(_run_triage(repo, "--json").stdout)
+            self.assertIn("src/keep.rs", payload["changed_files"])
+            self.assertEqual(payload["triggered_gates"], {}, payload["triggered_gates"])
+
+            dirty_crlf = crlf_src.replace(b"}\r\n", b"    let _x = 1;\r\n}\r\n")
+            (repo / "src" / "keep.rs").write_bytes(dirty_crlf)
+            gates_dirty = json.loads(_run_triage(repo, "--json").stdout)["triggered_gates"]
+            cg01 = gates_dirty.get("CG-01", [])
+            self.assertTrue(
+                any("CR/CRLF" in h["reason"] and h["evidence"] == "src/keep.rs" for h in cg01),
+                cg01,
+            )
+
+    def test_pub_in_path_field_sprawl_triggers_cg01(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            _init_repo(repo)
+            (repo / "src").mkdir()
+            _git(repo, "add", "-A")
+            _git(repo, "commit", "--allow-empty", "-m", "base")
+
+            (repo / "src" / "state.rs").write_text(
+                "\n".join([
+                    "pub(in crate::engine) struct State {",
+                    "    pub(in crate::engine::sub) f1: u32,",
+                    "    pub(in crate::engine::sub) f2: u32,",
+                    "    pub(in crate::engine::sub) f3: u32,",
+                    "    pub(in crate::engine::sub) f4: u32,",
+                    "    pub(in crate::engine::sub) f5: u32,",
+                    "    pub(in crate::engine::sub) f6: u32,",
+                    "}",
+                ]) + "\n",
+                encoding="utf-8",
+            )
+            gates = json.loads(_run_triage(repo, "--json").stdout)["triggered_gates"]
+            cg01 = gates.get("CG-01", [])
+            self.assertTrue(
+                any("pub(super)/pub(in ...)" in h["reason"] and h["evidence"] == "src/state.rs:2" for h in cg01),
+                cg01,
+            )
+
+    def test_adhoc_script_compiler_loops_trigger_cg17(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            _init_repo(repo)
+            (repo / "tests").mkdir()
+            (repo / "tools").mkdir()
+            _git(repo, "add", "-A")
+            _git(repo, "commit", "--allow-empty", "-m", "base")
+
+            (repo / "tests" / "run_sil.sh").write_text(
+                "#!/bin/sh\nclang -O2 src/core.c tests/test_core.c -o build/test_core\n",
+                encoding="utf-8",
+            )
+            (repo / "tests" / "test_ring.ps1").write_text(
+                "& clang.exe $srcs -o test_ring.exe\n"
+                "& clang.exe --version\n",
+                encoding="utf-8",
+            )
+            (repo / "tools" / "run_gates.ps1").write_text(
+                "ctest --test-dir build --output-on-failure\n"
+                "cargo nextest run\n",
+                encoding="utf-8",
+            )
+            gates = json.loads(_run_triage(repo, "--json").stdout)["triggered_gates"]
+            cg17 = gates.get("CG-17", [])
+            self.assertTrue(
+                any(h["evidence"] == "tests/run_sil.sh:2" and "CMake + CTest" in h["reason"] for h in cg17),
+                cg17,
+            )
+            self.assertTrue(
+                any(h["evidence"] == "tests/test_ring.ps1:1" and "CMake + CTest" in h["reason"] for h in cg17),
+                cg17,
+            )
+            self.assertFalse(
+                any(h["evidence"] == "tests/test_ring.ps1:2" for h in cg17),
+                cg17,
+            )
+            self.assertFalse(
+                any(h["evidence"].startswith("tools/run_gates.ps1:") and "CMake + CTest" in h["reason"] for h in cg17),
+                cg17,
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

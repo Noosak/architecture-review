@@ -47,6 +47,7 @@ from _triage_lang_checks import (  # noqa: E402
     ps1_script_defects,
     py_silent_except_line,
     rust_discard_hit,
+    script_compiler_loop_defects,
     summarize_gate_receipt_evidence,
 )
 
@@ -107,7 +108,7 @@ GENERIC_BUFREAD_RE = re.compile(r"\bBufRead\b")
 MULTI_READ_CALL_RE = re.compile(r"(?:\bread_exact[A-Za-z0-9_]*\s*\(|\breader\.read\s*\()")
 ALLOW_MANY_ARGS_RE = re.compile(r"\btoo_many_arguments\b")
 PYLINT_MANY_ARGS_RE = re.compile(r"pylint\s*:[^\n]*\btoo-many-(?:positional-)?arguments\b")
-PUB_SUPER_FIELD_RE = re.compile(r"\bpub\s*\(\s*super\s*\)\s+[A-Za-z_][A-Za-z0-9_]*\s*:")
+PUB_SUPER_FIELD_RE = re.compile(r"\bpub\s*\(\s*(?:super|in\s+[^)]+)\s*\)\s+[A-Za-z_][A-Za-z0-9_]*\s*:")
 HEADER_EXTENSIONS = {".h", ".hpp"}
 MICRO_EXEMPT_STEMS = {"mod", "lib", "main", "__init__", "index", "types", "error", "errors"}
 UMBRELLA_DIR_NAMES = {"scripts", "bin"}
@@ -127,7 +128,7 @@ HARDCODED_READ_TIMEOUT_RE = re.compile(
 HUNK_HDR_RE = re.compile(r"^@@\s+-\d+(?:,\d+)?\s+\+(\d+)(?:,\d+)?\s+@@")
 
 GATE_PASS_CRITERIA: dict[str, str] = {
-    "CG-01": "prod <= 800L & total <= 800L (extract #[cfg(test)] first; never chop <=800L cohesive state machines); no >=8-arg/pub(super)/<50L shallow splits; 1 backend <-> 1 file",
+    "CG-01": "1 capability <-> 1 deep module, 1 backend <-> 1 file; extract #[cfg(test)]/stateless codecs first, never shallow-split state machines; <6 pub(super)/pub(in ...) fields, 0 >=8-arg helpers, 0 <50L micro-fragments, strict LF",
     "CG-02": "Delete duplicate copies (1:1 Extract-and-Retire) or lock mirrors with compile-time assert",
     "CG-03": "Parse untrusted inputs once at ingress; isolate cfg/ABI boundaries; proportional auth",
     "CG-04": "Forward defaulted wrapper methods; exhaustive match; >= 1 prod caller per guard",
@@ -143,7 +144,7 @@ GATE_PASS_CRITERIA: dict[str, str] = {
     "CG-14": "CPU reference parity + NaN/Inf/subnormal isolation; bounded per-byte parser work",
     "CG-15": "Minimal dep graph excludes heavy/optional crates; minimal help matches behavior",
     "CG-16": "Split deliverables are distinct files (no hardlink/alias), stripped of debug symbols",
-    "CG-17": "Run touched conditional/cross-target branches & build/audit scripts end-to-end",
+    "CG-17": "Run touched conditional/cross-target branches & build/audit scripts via standard runners (nextest/cargo test, CTest, pytest; 0 ad-hoc compiler-loop test scripts)",
     "CG-18": "Sans-I/O injectable time/IO; no sleep sync or bare is_err(); conservation + synced anchors",
 }
 
@@ -197,7 +198,7 @@ def _collect_changed_paths_and_added_lines(
                 if rel:
                     changed_files.add(rel)
 
-        diff_proc = _run_git(repo, ["diff", "-M", "--unified=0", effective_base, "--"])
+        diff_proc = _run_git(repo, ["diff", "-M", "--ignore-space-at-eol", "--unified=0", effective_base, "--"])
         if diff_proc.returncode == 0:
             cur_file: str | None = None
             next_lineno = 1
@@ -358,7 +359,7 @@ def analyze_repo(
             if not is_test and len(lines) > 800 and is_extra_cap:
                 _add(
                     "CG-01",
-                    "Production code exceeds 800-line cap; extract a deep cohesive submodule with a narrow interface (<=4 args, private state)",
+                    "Advisory >800-line cohesion review: extract independent stateless codecs/backends only if narrow (<=4 args, 0 leaked fields); keep intact if single cohesive state machine — NEVER shallow-split",
                     f"{rel} (prod={len(lines)}, inline_test=0, total={len(lines)})",
                 )
             elif is_test and not all_files and len(lines) > 800:
@@ -382,7 +383,7 @@ def analyze_repo(
                 if prod_count > 800:
                     _add(
                         "CG-01",
-                        "Production code exceeds 800-line cap; extract a deep cohesive submodule with a narrow interface (<=4 args, private state)",
+                        "Advisory >800-line cohesion review: extract independent stateless codecs/backends only if narrow (<=4 args, 0 leaked fields); keep intact if single cohesive state machine — NEVER shallow-split",
                         f"{rel} (prod={prod_count}, inline_test={len(inline_test_lines)}, total={len(lines)})",
                     )
                 else:
@@ -494,6 +495,9 @@ def analyze_repo(
         if suffix == ".ps1" and lines:
             for ps_ln, ps_reason in ps1_script_defects(lines):
                 _add("CG-17", ps_reason, f"{rel}:{ps_ln}")
+        if suffix in {".ps1", ".sh"} and lines:
+            for cc_ln, cc_reason in script_compiler_loop_defects(rel, lines):
+                _add("CG-17", cc_reason, f"{rel}:{cc_ln}")
 
         if (
             "/formal/" in f"/{rel}"
@@ -614,7 +618,7 @@ def analyze_repo(
         if suffix == ".rs" and not is_test and added_pub_super and len(pub_super_lines) >= 6:
             _add(
                 "CG-01",
-                f"Heavy pub(super) field exposure ({len(pub_super_lines)} fields); keep struct fields private inside one cohesive module or expose narrow methods",
+                f"Heavy pub(super)/pub(in ...) field exposure ({len(pub_super_lines)} fields); keep struct fields private inside one cohesive module or expose narrow methods",
                 f"{rel}:{pub_super_lines[0]}",
             )
 

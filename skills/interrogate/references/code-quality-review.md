@@ -20,9 +20,8 @@ Each dimension is stated once. Apply the ones that are relevant.
 
 0. **Be ambitious about structural simplification.** Do not stop at "this could be a bit cleaner." Look for reframings that make whole branches, helpers, modes, conditionals, or layers disappear. Assume a "code judo" move is often available. It uses the existing architecture more effectively and makes the change dramatically simpler. If you can delete complexity rather than rearrange it, push hard for that.
 
-1. **Do not let a PR push a file from under 1k lines to over 1k lines without a very strong reason.**
-   Treat this as a strong smell and prefer extracting cohesive subcomponents.
-   Evaluate cohesion alongside line count (`prod <= 800L`): distinguish a single-objective engine from an umbrella header or horizontal multi-backend conditional monolith (`1 backend <-> 1 dedicated unit` under a thin contract). Pair anti-monolith with **anti-shallow-fragmentation**: extract large inline test blocks first instead of chopping one cohesive state machine into `<50L` micro-files, `pub(super)` field bags, or `>=8`-parameter helpers.
+1. **Evaluate >800L / >1kL growth through cohesion over raw line count.**
+   Treat crossing `>800L` / `>1kL` as an advisory cohesion signal, not a mechanical split mandate: flag mixed responsibilities, umbrella headers, inline test bloat, or horizontal multi-backend conditional monoliths (`1 backend <-> 1 dedicated unit` under a thin contract). Pair anti-monolith with **anti-shallow-fragmentation**: extract large inline test blocks or zero-leak stateless codecs first, and explicitly forbid chopping one cohesive single-owner state machine into `<50L` micro-files, `pub(super)`/`pub(in ...)` field bags, or `>=8`-parameter helpers.
 
 2. **Do not allow spaghetti growth in existing code.** Be suspicious of new ad-hoc conditionals, scattered special cases, or one-off branches inserted into unrelated flows. Treat "weird if statements in random places" as a design problem, not a style nit. Prefer pushing the logic into a dedicated helper, state machine, or module instead of tangling an existing path.
 
@@ -43,7 +42,7 @@ Prioritize structural code-quality regressions and missed simplifications first,
 ## Approval Bar
 
 Do not approve merely because behavior seems correct.
-Treat these as presumptive blockers unless justified: retaining incidental complexity when a structural simplification exists; pushing a file past 1k lines; tangling existing flows with ad-hoc branches; scattering feature checks across shared code; adding speculative wrappers or cast-heavy contracts; or duplicating helpers / placing logic in the wrong layer.
+Treat these as presumptive blockers unless justified: retaining incidental complexity when a structural simplification exists; tangling existing flows with ad-hoc branches or mixing unrelated responsibilities/backends in a single file (never block a cohesive single-owner state machine solely on line count); scattering feature checks across shared code; adding speculative wrappers or cast-heavy contracts; or duplicating helpers / placing logic in the wrong layer.
 Leave explicit, actionable feedback pushing for a cleaner decomposition whenever any blocker holds.
 
 ## Review Tone
