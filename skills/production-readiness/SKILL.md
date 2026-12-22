@@ -12,8 +12,13 @@ Verify every applicable gate in [completion-gate-checklist.md](../systems-archit
 - Confirm target runtime ABI, CPU architecture, section budgets, negative separation of split binaries, and minimal dependency closure exclusion.
 
 ## 2. Timebases, Hot-Path Determinism & Resource Hygiene (`CG-08`, `CG-10`..`CG-14`)
-- **Monotonic clocks & budget ordering (`CG-11`, `CG-13`)**: Every timeout, lease, watchdog, and backoff uses a local monotonic clock (never wall-clock time or unaligned cross-clock timestamp subtraction), stays strictly below enclosing health/lease ceilings, binds symmetric configurable `write_timeout` alongside `read_timeout`, uses `0-Hz` event-driven cancellation (no `<=250ms` timeout-polling), and offloads slow work to cancellable async tasks.
-- **Hot-path determinism & bounded backpressure (`CG-08`, `CG-10`, `CG-12`, `CG-14`)**: Pre-allocate fixed data-plane rings/pools (zero hot-path heap alloc/format/locks); coalesce framed I/O (buffered read + burst `flush-before-idle`) and scale `1-to-N` entities via `O(1)` reactor or bounded `M`-worker pool + cached OS handles; never put `drop-oldest`/`drop-newest` on discrete control channels; increment explicit discontinuity/drop counters on lossy streams; cap retries (`RetryBudget`), per-byte parsing work, and partial-frame holds.
+- **Monotonic clocks & budget ordering (`CG-11`, `CG-13`)**:
+  - Every timeout, lease, watchdog, and backoff uses a local monotonic clock (never wall-clock time or unaligned cross-clock timestamp subtraction) and stays strictly below enclosing health/lease ceilings.
+  - Bind symmetric configurable `write_timeout` alongside `read_timeout`, use `0-Hz` event-driven cancellation (no `<=250ms` timeout-polling), and offload slow work to cancellable async tasks.
+- **Hot-path determinism & bounded backpressure (`CG-08`, `CG-10`, `CG-12`, `CG-14`)**:
+  - Pre-allocate fixed data-plane rings/pools (zero hot-path heap alloc/format/locks); coalesce framed I/O (buffered read + burst `flush-before-idle`).
+  - Scale `1-to-N` entities via `O(1)` reactor or bounded `M`-worker pool + cached OS handles.
+  - Never put `drop-oldest`/`drop-newest` on discrete control channels; increment explicit discontinuity/drop counters on lossy streams; cap retries (`RetryBudget`), per-byte parsing work, and partial-frame holds.
 - **Churn, epoch fencing & teardown drain (`CG-06`, `CG-07`)**: Unwind failed step `k/N` init (`1..k-1`) without clobbering siblings; fence reusable slots/handles with monotonic `generation`/`epoch` IDs against late callbacks; ban detached threads and shut down strictly as `Stop Admission -> Cancel -> Bounded Drain/Join -> Free Pools`.
 
 ## 3. Fault Handling, Compatibility & Threat Alignment (`CG-03`, `CG-05`, `CG-09`)

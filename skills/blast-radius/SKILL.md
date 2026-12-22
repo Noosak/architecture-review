@@ -25,7 +25,9 @@ For each fact the change's safety depends on, push it as far down this list as i
 
 1. **Read the change.** Inspect the diff, the symbols it adds, changes, and deletes, and behavioral differences the diff does not spell out (check recent commits with `git log` / `git diff` if needed).
 2. **Find the one fact it is safe because of.** Most risky-looking changes are safe because of one core invariant (for example, "this path only cleans up already-committed entries and never invalidates an active handle"). Spend your effort identifying and verifying that invariant rather than listing vague maybes.
-3. **Look where grep stops.** Inspect library source and pinned versions, lifecycle/teardown ordering, partial-init `k/N` reverse rollback without clobbering siblings, concurrency/locking, decoupled IPC or rolling device-host capability negotiation, persisted header formats (`magic/version/length/integrity`), cross-boundary error-class consumers, feature flags, and multi-hop callers.
+3. **Look where grep stops.**
+   - Inspect library source and pinned versions, lifecycle/teardown ordering, partial-init `k/N` reverse rollback without clobbering siblings, and concurrency/locking.
+   - Check decoupled IPC or rolling device-host capability negotiation, persisted header formats (`magic/version/length/integrity`), cross-boundary error-class consumers, feature flags, and multi-hop callers.
    Check the full structural gate checklist ([completion-gate-checklist.md](../systems-architecture/references/completion-gate-checklist.md) `CG-01`..`CG-18`), especially:
    - forwarding wrappers omitting defaulted methods, variant dispatch missing cases, same-executor blocking deadlocks, self-clobbering guard resets, stale-epoch handle/slot ABA, and premature teardown freeing before drain;
    - wall-clock timeout regressions, lossy overwrite on discrete control channels, silent `let _ =` discards, symmetric mocks, bare `is_err()` / `sleep(...)` sync tests, and unexecuted modified build/audit scripts;

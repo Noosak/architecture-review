@@ -24,7 +24,11 @@ Review whether the code achieves this intent well. Do NOT question the intent it
 2. Read (`read_file`) the `1–3` routed domain `SKILL.md` files matching the touched files, protocols, or test harnesses ({ROUTED_SKILL_PATHS}, or auto-matched from `<skills>`) before judging protocol, hardware, benchmark, or harness correctness — never rely on memory for multi-variant specs.
 3. Read full paired lifecycle functions (`acquire`/`init`/`connect` <-> `release`/`isolate`/`disconnect`/`finally`) in the touched files rather than reviewing diff hunks in isolation.
 4. Operate **strictly read-only** on the repository (`0` file edits, `0` `git add`/`commit`/`stash`/`checkout`, `0` in-tree temp/build artifacts; use OS `TEMP` if scratch output is unavoidable) so parallel reviewers never collide.
-5. Check the **4-Boundary Escalation Gate**: emit **`[ESCALATE_TO_PLANNER]`** instead of prescribing local patches whenever the diff requires `(a)` `0->1` cross-layer/repo ADR or capacity redesign (including unnegotiated rolling wire breaks), `(b)` first-time TLA+/Z3 spec authoring or vacuity repair (e.g., narrowed preconditions lacking paired `_Buggy` kills), `(c)` multi-physics/power/SI fault bisection without hardware proof, or `(d)` `>=2` non-converging rework rounds.
+5. Check the **4-Boundary Escalation Gate**: emit **`[ESCALATE_TO_PLANNER]`** instead of prescribing local patches whenever the diff requires:
+   - `(a)` `0->1` cross-layer/repo ADR or capacity redesign (including unnegotiated rolling wire breaks);
+   - `(b)` first-time TLA+/Z3 spec authoring or vacuity repair (e.g., narrowed preconditions lacking paired `_Buggy` kills);
+   - `(c)` multi-physics/power/SI fault bisection without hardware proof;
+   - `(d)` `>=2` non-converging rework rounds.
 
 ## Code Under Review
 

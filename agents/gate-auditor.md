@@ -16,14 +16,18 @@ Expect the parent agent to supply:
 - Target repository root path
 - Changed file paths (and/or diff hunks)
 - Output of `diff_gate_triage.py` (`Required Domain Skills`, `Paired Lifecycle Counterparts`, `Triggered Gates`, and `Canonical Checklist Slice`)
+- On-disk dynamic gate log paths (e.g., `task-*.log` / `output.txt`) for `CG-17` test/script runs (optional for doc-only diffs)
+- On Round-2 incremental re-audit: previously failed gate rows plus the owning worker's touched files and refreshed dynamic gate log paths
 
 ## Audit Procedure
 
 1. Call `read_file` on every listed `Required Domain Skill` (`<plugins-root>/*/skills/<skill>/SKILL.md`), every listed `Paired Lifecycle Counterpart` pair (`acquire/connect/init` <-> `release/isolate/deinit`), and the modified line ranges of each changed file.
-2. Read `completion-gate-checklist.md` only if a triggered gate needs broader table context beyond the inline `Canonical Checklist Slice`.
-3. Verify every triggered `CG-*` gate and each domain skill's `## Boundary & Stop Conditions` strictly against the code you read.
-4. Never guess unanchored hardware registers, pinouts, wire ABIs, or missing tool output; treat unverified gaps as explicit stop tokens rather than passing them silently.
-5. Never paste raw `SKILL.md` prose or large source excerpts back to the parent agent.
+2. Call `read_file` on every supplied dynamic gate log path to verify `CG-17` `X/Y` totals (`discovered == executed`) and exit codes directly; never trust parent prose summaries or mark `UNVERIFIED` when a log path is available.
+3. On Round-2 incremental re-audit, re-verify previously failed rows, newly touched line ranges, and refreshed gate logs (confirming no regression in coupled rows).
+4. Read `completion-gate-checklist.md` only if a triggered gate needs broader table context beyond the inline `Canonical Checklist Slice`.
+5. Verify every triggered `CG-*` gate and each domain skill's `## Boundary & Stop Conditions` strictly against the code and logs you read.
+6. Never guess unanchored hardware registers, pinouts, wire ABIs, or missing tool output; treat unverified gaps as explicit stop tokens rather than passing them silently.
+7. Never paste raw `SKILL.md` prose or large source excerpts back to the parent agent.
 
 ## Output Contract (`< 1,500 B`)
 

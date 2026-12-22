@@ -304,6 +304,171 @@ class GoldenCanaryTest(unittest.TestCase):
                 f"benign unit tests must not route simulation-testing: {benign_skills}",
             )
 
+    def test_extern_ffi_prototypes_skip_cg01_cg02_paired(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            _init_repo(repo)
+            (repo / "src").mkdir()
+            _git(repo, "commit", "--allow-empty", "-m", "base")
+
+            extern_block = [
+                'extern "system" {',
+                "    fn SysCreateObj(",
+                "        a: u32, b: u32, c: u32, d: u32,",
+                "        e: u32, f: u32, g: u32, h: u32,",
+                "    ) -> i32;",
+                "}",
+                'extern "C" {',
+                "    pub fn c_ffi_call(a: i32, b: i32, c: i32, d: i32, e: i32, f: i32, g: i32, h: i32) -> i32;",
+                "}",
+                *_pad_lines("// ffi", 45),
+            ]
+            (repo / "src" / "sys_a.rs").write_text("\n".join(extern_block) + "\n", encoding="utf-8", newline="\n")
+            (repo / "src" / "sys_b.rs").write_text("\n".join(extern_block) + "\n", encoding="utf-8", newline="\n")
+
+            benign = _run_triage(repo)
+            self.assertEqual(benign["triggered_gates"], {}, f"extern prototypes false positive: {benign['triggered_gates']}")
+
+            (repo / "src" / "real_fn.rs").write_text(
+                "\n".join([
+                    "pub fn real_many_args(a: u32, b: u32, c: u32, d: u32, e: u32, f: u32, g: u32, h: u32) -> u32 {",
+                    "    a + b + c + d + e + f + g + h",
+                    "}",
+                    *_pad_lines("// real", 50),
+                ]) + "\n",
+                encoding="utf-8",
+                newline="\n",
+            )
+            pos = _run_triage(repo)
+            self.assertIn("CG-01", pos["triggered_gates"], f"expected CG-01 for real 8-arg fn: {pos['triggered_gates']}")
+            self.assertNotIn("CG-02", pos["triggered_gates"], f"unexpected CG-02: {pos['triggered_gates']}")
+
+    def test_cg02_trait_impl_and_lifecycle_verbs_paired(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            _init_repo(repo)
+            (repo / "src").mkdir()
+            _git(repo, "commit", "--allow-empty", "-m", "base")
+
+            (repo / "src" / "iface.rs").write_text(
+                "\n".join([
+                    "pub trait Worker {",
+                    "    fn dispatch_work(&self, item: u32) -> u32;",
+                    "}",
+                    "pub struct Alpha { val: u32 }",
+                    "impl Alpha {",
+                    "    pub fn with_timeout(self, ms: u32) -> Self { let _ = ms; self }",
+                    "    pub fn validate(&self) -> bool { self.val > 0 }",
+                    "    pub fn shutdown(&self) {}",
+                    "    pub fn shutdown_inner(&self) {}",
+                    "    pub fn cancel(&self) {}",
+                    "    pub fn is_canceled(&self) -> bool { false }",
+                    "    pub fn close(&self) {}",
+                    "}",
+                    "impl Worker for Alpha {",
+                    "    fn dispatch_work(&self, item: u32) -> u32 { self.val + item }",
+                    "}",
+                    *_pad_lines("// alpha", 40),
+                ]) + "\n",
+                encoding="utf-8",
+                newline="\n",
+            )
+            (repo / "src" / "beta.rs").write_text(
+                "\n".join([
+                    "use crate::iface::Worker;",
+                    "pub struct Beta { val: u32 }",
+                    "impl Beta {",
+                    "    pub fn with_timeout(self, ms: u32) -> Self { let _ = ms; self }",
+                    "    pub fn validate(&self) -> bool { self.val > 0 }",
+                    "    pub fn shutdown(&self) {}",
+                    "    pub fn shutdown_inner(&self) {}",
+                    "    pub fn cancel(&self) {}",
+                    "    pub fn is_canceled(&self) -> bool { false }",
+                    "    pub fn close(&self) {}",
+                    "}",
+                    "impl Worker for Beta {",
+                    "    fn dispatch_work(&self, item: u32) -> u32 { self.val + item }",
+                    "}",
+                    *_pad_lines("// beta", 40),
+                ]) + "\n",
+                encoding="utf-8",
+                newline="\n",
+            )
+            benign = _run_triage(repo)
+            self.assertNotIn("CG-02", benign["triggered_gates"], f"trait/lifecycle CG-02 false positive: {benign['triggered_gates']}")
+
+            # Positive control: duplicate top-level fn and const across two files MUST trigger CG-02.
+            (repo / "src" / "dup_a.rs").write_text(
+                "\n".join([
+                    "pub const FRAME_MAGIC: u32 = 0x1234;",
+                    "pub fn parse_packet(buf: &[u8]) -> usize { buf.len() }",
+                    *_pad_lines("// da", 50),
+                ]) + "\n",
+                encoding="utf-8",
+                newline="\n",
+            )
+            (repo / "src" / "dup_b.rs").write_text(
+                "\n".join([
+                    "pub const FRAME_MAGIC: u32 = 0x1234;",
+                    "pub fn parse_packet(buf: &[u8]) -> usize { buf.len() }",
+                    *_pad_lines("// db", 50),
+                ]) + "\n",
+                encoding="utf-8",
+                newline="\n",
+            )
+            pos = _run_triage(repo)
+            cg02_evs = " | ".join(item["reason"] for item in pos["triggered_gates"].get("CG-02", []))
+            self.assertIn("FRAME_MAGIC", cg02_evs, f"missing duplicate const CG-02: {cg02_evs}")
+            self.assertIn("parse_packet", cg02_evs, f"missing duplicate fn CG-02: {cg02_evs}")
+
+    def test_pub_super_per_struct_count_paired(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            _init_repo(repo)
+            (repo / "src").mkdir()
+            _git(repo, "commit", "--allow-empty", "-m", "base")
+
+            (repo / "src" / "split_structs.rs").write_text(
+                "\n".join([
+                    "pub struct First {",
+                    "    pub(super) a: u32,",
+                    "    pub(super) b: u32,",
+                    "    pub(super) c: u32,",
+                    "    pub(super) d: u32,",
+                    "}",
+                    "pub struct Second {",
+                    "    pub(super) e: u32,",
+                    "    pub(super) f: u32,",
+                    "    pub(super) g: u32,",
+                    "    pub(super) h: u32,",
+                    "}",
+                    *_pad_lines("// ss", 45),
+                ]) + "\n",
+                encoding="utf-8",
+                newline="\n",
+            )
+            benign = _run_triage(repo)
+            self.assertEqual(benign["triggered_gates"], {}, f"per-struct pub(super) false positive: {benign['triggered_gates']}")
+
+            (repo / "src" / "heavy_struct.rs").write_text(
+                "\n".join([
+                    "pub struct Bloated {",
+                    "    pub(super) f1: u32,",
+                    "    pub(super) f2: u32,",
+                    "    pub(super) f3: u32,",
+                    "    pub(super) f4: u32,",
+                    "    pub(super) f5: u32,",
+                    "    pub(super) f6: u32,",
+                    "}",
+                    *_pad_lines("// hs", 45),
+                ]) + "\n",
+                encoding="utf-8",
+                newline="\n",
+            )
+            pos = _run_triage(repo)
+            cg01_evs = " | ".join(item["reason"] for item in pos["triggered_gates"].get("CG-01", []))
+            self.assertIn("pub(super)/pub(in ...) field exposure (6 fields)", cg01_evs, f"missing CG-01 heavy struct: {cg01_evs}")
+
 
 if __name__ == "__main__":
     unittest.main()

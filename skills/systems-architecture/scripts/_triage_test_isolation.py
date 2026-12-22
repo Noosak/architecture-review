@@ -6,7 +6,7 @@ import re
 from pathlib import Path
 
 from _code_masker import is_test_path
-from _triage_lang_checks import _strip_ps1_line_comment, _strip_sh_line_comment
+from _triage_script_checks import _strip_ps1_line_comment, _strip_sh_line_comment
 
 _BIND_CALL_RE = re.compile(
     r"(?:\b(?:TcpListener|UdpSocket|UnixListener)::bind|\.(?:bind))\s*\("

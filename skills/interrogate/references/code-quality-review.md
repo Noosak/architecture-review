@@ -18,22 +18,32 @@ Start from this baseline:
 
 Each dimension is stated once. Apply the ones that are relevant.
 
-0. **Be ambitious about structural simplification.** Do not stop at "this could be a bit cleaner." Look for reframings that make whole branches, helpers, modes, conditionals, or layers disappear. Assume a "code judo" move is often available. It uses the existing architecture more effectively and makes the change dramatically simpler. If you can delete complexity rather than rearrange it, push hard for that.
+0. **Be ambitious about structural simplification.**
+   Do not stop at "this could be a bit cleaner." Look for reframings that make whole branches, helpers, modes, conditionals, or layers disappear.
+   Assume a "code judo" move is often available that uses the existing architecture more effectively and makes the change dramatically simpler. Delete complexity rather than rearranging it.
 
 1. **Evaluate >800L / >1kL growth through cohesion over raw line count.**
-   Treat crossing `>800L` / `>1kL` as an advisory cohesion signal, not a mechanical split mandate: flag mixed responsibilities, umbrella headers, inline test bloat, or horizontal multi-backend conditional monoliths (`1 backend <-> 1 dedicated unit` under a thin contract). Pair anti-monolith with **anti-shallow-fragmentation**: extract large inline test blocks or zero-leak stateless codecs first, and explicitly forbid chopping one cohesive single-owner state machine into `<50L` micro-files, `pub(super)`/`pub(in ...)` field bags, or `>=8`-parameter helpers.
+   - Treat crossing `>800L` / `>1kL` as an advisory cohesion signal, not a mechanical split mandate: flag mixed responsibilities, umbrella headers, inline test bloat, or horizontal multi-backend conditional monoliths (`1 backend <-> 1 dedicated unit` under a thin contract).
+   - Pair anti-monolith with **anti-shallow-fragmentation**: extract large inline test blocks or zero-leak stateless codecs first.
+   - Explicitly forbid chopping one cohesive single-owner state machine into `<50L` micro-files, `pub(super)`/`pub(in ...)` field bags, or `>=8`-parameter helpers.
 
-2. **Do not allow spaghetti growth in existing code.** Be suspicious of new ad-hoc conditionals, scattered special cases, or one-off branches inserted into unrelated flows. Treat "weird if statements in random places" as a design problem, not a style nit. Prefer pushing the logic into a dedicated helper, state machine, or module instead of tangling an existing path.
+2. **Do not allow spaghetti growth in existing code.**
+   Be suspicious of new ad-hoc conditionals, scattered special cases, or one-off branches inserted into unrelated flows. Treat "weird if statements in random places" as a design problem, not a style nit. Push the logic into a dedicated helper, state machine, or module instead of tangling an existing path.
 
 3. **Bias toward cleaning the design, not just accepting working code.** If behavior can stay the same while the structure becomes meaningfully cleaner, push for the cleaner version. Prefer simplifications that remove moving pieces over refactors that spread the same complexity around.
 
 4. **Prefer direct, boring, maintainable code over hacky or magical code.** Treat brittle, ad-hoc, or "magic" behavior as a problem. Be skeptical of generic mechanisms that hide simple data-shape assumptions. Flag thin abstractions, identity wrappers, or pass-through helpers that add indirection without buying clarity.
 
-5. **Push on type and boundary cleanliness when it affects maintainability.** Question unnecessary optionality, `unknown`, `any`, or cast-heavy code when a clearer type boundary could exist. Prefer explicit typed models over loosely-shaped ad-hoc objects. If a branch leans on a silent fallback to paper over an unclear invariant, ask whether the boundary should be made explicit.
+5. **Push on type and boundary cleanliness when it affects maintainability.**
+   Question unnecessary optionality, `unknown`, `any`, or cast-heavy code when a clearer type boundary could exist. Prefer explicit typed models over loosely-shaped ad-hoc objects. If a branch leans on a silent fallback to paper over an unclear invariant, ask whether the boundary should be made explicit.
 
-6. **Keep logic in the canonical layer and reuse existing helpers.** Call out feature logic leaking into shared paths or implementation details leaking through APIs. Prefer existing canonical utilities over bespoke one-offs. Push code toward the right package, service, or module instead of normalizing drift. Flag pass-through re-export facades or catch-all sinks that launder forbidden skip-layer imports or conceal duplicate wrappers instead of cleanly relocating the contract.
+6. **Keep logic in the canonical layer and reuse existing helpers.**
+   - Call out feature logic leaking into shared paths or implementation details leaking through APIs; prefer existing canonical utilities over bespoke one-offs.
+   - Push code toward the right package, service, or module instead of normalizing drift.
+   - Flag pass-through re-export facades or catch-all sinks that launder forbidden skip-layer imports or conceal duplicate wrappers instead of cleanly relocating the contract.
 
-7. **Treat unnecessary sequential orchestration and non-atomic updates as design smells when the cleaner structure is obvious.** If independent work is serialized for no reason, ask whether it should run in parallel. If related updates can leave state half-applied, push for a more atomic structure. Do not over-index on micro-optimizations, but do flag avoidable orchestration complexity that makes the code more brittle.
+7. **Treat unnecessary sequential orchestration and non-atomic updates as design smells when the cleaner structure is obvious.**
+   If independent work is serialized for no reason, ask whether it should run in parallel. If related updates can leave state half-applied, push for a more atomic structure. Do not over-index on micro-optimizations, but flag avoidable orchestration complexity that makes the code more brittle.
 
 ## Output Expectations
 
@@ -42,7 +52,10 @@ Prioritize structural code-quality regressions and missed simplifications first,
 ## Approval Bar
 
 Do not approve merely because behavior seems correct.
-Treat these as presumptive blockers unless justified: retaining incidental complexity when a structural simplification exists; tangling existing flows with ad-hoc branches or mixing unrelated responsibilities/backends in a single file (never block a cohesive single-owner state machine solely on line count); scattering feature checks across shared code; adding speculative wrappers or cast-heavy contracts; or duplicating helpers / placing logic in the wrong layer.
+Treat these as presumptive blockers unless justified:
+- retaining incidental complexity when a structural simplification exists;
+- tangling existing flows with ad-hoc branches or mixing unrelated responsibilities/backends in a single file (never block a cohesive single-owner state machine solely on line count);
+- scattering feature checks across shared code, adding speculative wrappers or cast-heavy contracts, or duplicating helpers / placing logic in the wrong layer.
 Leave explicit, actionable feedback pushing for a cleaner decomposition whenever any blocker holds.
 
 ## Review Tone

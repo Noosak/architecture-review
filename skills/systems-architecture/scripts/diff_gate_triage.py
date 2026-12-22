@@ -54,10 +54,13 @@ from _triage_lang_checks import (  # noqa: E402
     is_benign_conditional_guard,
     is_guard_applicable,
     iter_callable_defs,
-    ps1_script_defects,
-    py_script_defects,
     py_silent_except_line,
     rust_discard_hit,
+    scan_rust_scopes,
+)
+from _triage_script_checks import (  # noqa: E402
+    ps1_script_defects,
+    py_script_defects,
     script_compiler_loop_defects,
     summarize_gate_receipt_evidence,
     test_wildcard_teardown_defects,
@@ -86,6 +89,7 @@ BOILERPLATE_SYMBOLS = {
     "default", "update", "render", "format", "helper", "config", "options",
     "status", "handle", "decode", "encode", "verify", "builder", "module",
     "client", "server", "from_str", "try_from", "display",
+    "validate", "shutdown", "shutdown_inner", "cancel", "is_canceled", "close",
 }
 BARED_ERR_ASSERT_RE = re.compile(r"(\.[i]s_err\(\s*\)|assert[R]aises\s*\(\s*Exception\b)")
 UNSAFE_PANIC_RE = re.compile(r"(\.un[w]rap\(\s*\)|\.expe[c]t\s*\(|\b(?:pan[i]c|to[d]o|unimplemen[t]ed)!\s*\()")
@@ -365,8 +369,9 @@ def analyze_repo(
         prod_masked_text = ""
         has_unbuffered_socket = False
         read_call_lines: list[int] = []
-        added_pub_super = False
-        pub_super_lines: list[int] = []
+        rust_extern_lns: set[int] = set()
+        rust_trait_lns: set[int] = set()
+        rust_heavy_structs: list[list[int]] = []
         added_line_nums = {ln for ln, _ in added_by_file.get(rel, [])}
 
         if is_code or is_extra_cap:
@@ -413,15 +418,19 @@ def analyze_repo(
             ):
                 _add("CG-01", "Catch-all filename or directory; verify narrow single contract", rel)
             if not is_test:
+                if suffix == ".rs":
+                    rust_extern_lns, rust_trait_lns, rust_heavy_structs = scan_rust_scopes(masked_lines, inline_test_lines)
                 for fn_name, start_ln, close_ln, param_cnt in iter_callable_defs(
-                    masked_lines, inline_test_lines, suffix,
+                    masked_lines, inline_test_lines, suffix, rust_extern_lns,
                 ):
                     if param_cnt >= 8 and any(start_ln <= ln <= close_ln for ln in added_line_nums):
                         _add("CG-01", HIGH_ARITY_REASON, f"{rel}:{start_ln}")
                     if (
                         start_ln in added_line_nums
+                        and start_ln not in rust_trait_lns
                         and len(fn_name) >= 6
                         and not fn_name.startswith("test_")
+                        and not fn_name.lower().startswith("with_")
                         and fn_name.lower() not in BOILERPLATE_SYMBOLS
                     ):
                         candidate_symbols.append((fn_name, rel, start_ln))
@@ -453,12 +462,6 @@ def analyze_repo(
                             f"Micro-fragment implementation file ({len(lines)} lines in {len(siblings)}-file dir {parent_dir}); fold into owning module unless strict DAG leaf isolation requires it",
                             rel,
                         )
-                if suffix == ".rs":
-                    pub_super_lines = [
-                        idx
-                        for idx, ml in enumerate(masked_lines, 1)
-                        if idx not in inline_test_lines and PUB_SUPER_FIELD_RE.search(ml)
-                    ]
                 has_unbuffered_socket = bool(SOCKET_TYPE_RE.search(prod_masked_text)) and not bool(
                     BUFFERED_IO_RE.search(prod_masked_text)
                 )
@@ -559,7 +562,7 @@ def analyze_repo(
                 if suffix in C_SOURCE_EXTENSIONS:
                     m_tag = C_TAG_DEF_RE.match(masked_line)
                     sym = m_tag.group(1) if m_tag else None
-                else:
+                elif lineno not in rust_extern_lns and lineno not in rust_trait_lns:
                     m_def = NON_FN_DEF_SYMBOL_RE.match(masked_line)
                     sym = m_def.group(1) if m_def else None
                 if sym and len(sym) >= 6 and not sym.startswith("test_") and sym.lower() not in BOILERPLATE_SYMBOLS:
@@ -609,9 +612,6 @@ def analyze_repo(
                 if ALLOW_MANY_ARGS_RE.search(masked_line) or PYLINT_MANY_ARGS_RE.search(line_text):
                     _add("CG-01", HIGH_ARITY_REASON, f"{rel}:{lineno}")
 
-                if suffix == ".rs" and PUB_SUPER_FIELD_RE.search(masked_line):
-                    added_pub_super = True
-
                 if (
                     SHORT_MILLIS_RE.search(masked_line)
                     and _window_matches(masked_lines, inline_test_lines, lineno, TIMEOUT_CALL_RE)
@@ -643,12 +643,10 @@ def analyze_repo(
                 "Multi-step generic Read parser without BufRead bound; require BufReader/BufRead at transport ingress or parse from buffered slices to avoid multi-syscall framing",
                 f"{rel}:{read_call_lines[0]}",
             )
-        if suffix == ".rs" and not is_test and added_pub_super and len(pub_super_lines) >= 6:
-            _add(
-                "CG-01",
-                f"Heavy pub(super)/pub(in ...) field exposure ({len(pub_super_lines)} fields); keep struct fields private inside one cohesive module or expose narrow methods",
-                f"{rel}:{pub_super_lines[0]}",
-            )
+        if suffix == ".rs" and not is_test:
+            for s_fields in rust_heavy_structs:
+                if any(ln in added_line_nums for ln in s_fields):
+                    _add("CG-01", f"Heavy pub(super)/pub(in ...) field exposure ({len(s_fields)} fields); keep struct fields private inside one cohesive module or expose narrow methods", f"{rel}:{s_fields[0]}")
 
     if candidate_symbols:
         candidate_names = {sym for sym, _rel, _line in candidate_symbols}
@@ -656,11 +654,12 @@ def analyze_repo(
         for rel in all_code_files:
             m_lines, t_lines = _get_masked(rel)
             rel_suf = Path(rel).suffix.lower()
-            for fn_name, start_ln, _close_ln, _cnt in iter_callable_defs(m_lines, t_lines, rel_suf):
-                if fn_name in candidate_names:
+            ext_lns, tr_lns, _ = scan_rust_scopes(m_lines, t_lines) if rel_suf == ".rs" else (set(), set(), [])
+            for fn_name, start_ln, _close_ln, _cnt in iter_callable_defs(m_lines, t_lines, rel_suf, ext_lns):
+                if fn_name in candidate_names and start_ln not in tr_lns:
                     sym_locs[fn_name].append(f"{rel}:{start_ln}")
             for idx, text_line in enumerate(m_lines, 1):
-                if idx in t_lines:
+                if idx in t_lines or idx in ext_lns or idx in tr_lns:
                     continue
                 if rel_suf in C_SOURCE_EXTENSIONS:
                     m_tag = C_TAG_DEF_RE.match(text_line)

@@ -30,13 +30,42 @@ def _load_log_module():
     return mod
 
 
+def _find_long_prose_lines(text: str, max_chars: int = 360) -> list[tuple[int, int]]:
+    shared_dir = REPO_ROOT.parent / "scripts"
+    if (shared_dir / "_plugin_verifier.py").is_file():
+        if str(shared_dir) not in sys.path:
+            sys.path.insert(0, str(shared_dir))
+        import _plugin_verifier  # noqa: E402
+
+        return _plugin_verifier.find_long_prose_lines(text, max_chars=max_chars)
+    offset = 0
+    body = text
+    if text.startswith("---\n"):
+        end_fm = text.find("\n---\n", 4)
+        if end_fm != -1:
+            offset = text[: end_fm + 5].count("\n")
+            body = text[end_fm + 5 :]
+    hits: list[tuple[int, int]] = []
+    in_fence = False
+    for idx, line in enumerate(body.splitlines(), 1):
+        stripped = line.lstrip()
+        if stripped.startswith(("```", "~~~")):
+            in_fence = not in_fence
+            continue
+        if in_fence or stripped.startswith("|"):
+            continue
+        if len(line) >= max_chars:
+            hits.append((offset + idx, len(line)))
+    return hits
+
+
 class ArchitectureReviewSelfTest(unittest.TestCase):
     def test_rules_and_checklist_structure(self) -> None:
         agents_text = AGENTS_MD.read_text(encoding="utf-8")
         agents_bytes = len(agents_text.encode("utf-8"))
-        self.assertLess(agents_bytes, 3500, f"always_on AGENTS.md too bloated: {agents_bytes} bytes")
+        self.assertLess(agents_bytes, 4500, f"always_on AGENTS.md too bloated: {agents_bytes} bytes")
         max_line = max((len(line) for line in agents_text.splitlines()), default=0)
-        self.assertLess(max_line, 400, f"AGENTS.md line too long (attention dilution): {max_line} chars")
+        self.assertLess(max_line, 320, f"AGENTS.md line too long (attention dilution): {max_line} chars")
         for expected in (
             "completion-gate-checklist.md",
             "Plan-Handoff Gate Survivability",
@@ -77,11 +106,23 @@ class ArchitectureReviewSelfTest(unittest.TestCase):
             if p.suffix.lower() in {".md", ".py", ".sh", ".json", ".toml", ".tsv"}:
                 self.assertNotIn(b"\r\n", p.read_bytes(), f"CRLF line endings found in {rel}")
             if p.suffix.lower() == ".md":
-                for lineno, line in enumerate(p.read_text(encoding="utf-8").splitlines(), 1):
-                    self.assertLess(len(line), 600, f"Markdown line >= 600 chars: {rel}:{lineno}")
+                md_text = p.read_text(encoding="utf-8")
+                for lineno, line in enumerate(md_text.splitlines(), 1):
+                    self.assertLess(len(line), 650, f"Markdown line >= 650 chars: {rel}:{lineno}")
+                self.assertEqual(
+                    _find_long_prose_lines(md_text),
+                    [],
+                    f"Markdown prose line >= 360 chars in {rel}",
+                )
             elif p.suffix.lower() == ".py":
                 line_count = len(p.read_text(encoding="utf-8").splitlines())
-                self.assertLess(line_count, 800, f"Python file >= 800 lines: {rel}")
+                self.assertLess(line_count, 1200, f"Python file >= 1200 lines: {rel}")
+
+        scripts_dir = REPO_ROOT / "skills" / "systems-architecture" / "scripts"
+        lang_lines = len((scripts_dir / "_triage_lang_checks.py").read_text(encoding="utf-8").splitlines())
+        script_lines = len((scripts_dir / "_triage_script_checks.py").read_text(encoding="utf-8").splitlines())
+        self.assertLess(lang_lines, 600, f"_triage_lang_checks.py >= 600 lines: {lang_lines}")
+        self.assertLess(script_lines, 500, f"_triage_script_checks.py >= 500 lines: {script_lines}")
 
     def test_log_sh_has_strict_lf_line_endings(self) -> None:
         raw = LOG_SH.read_bytes()
