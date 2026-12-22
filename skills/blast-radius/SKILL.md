@@ -40,9 +40,9 @@ For each fact the change's safety depends on, push it as far down this list as i
 
 - **What it does.** What changed, including non-obvious behavioral shifts.
 - **The key safety fact.** State it, report which level on the proof ladder (1-5) you reached, and show the proof (or explicitly mark it **unproven**).
-- **Confirmed risks.** How each breaks, `file:line`, likelihood/severity, and how to verify or mitigate.
+- **Confirmed risks.** Group and order by **`Stage 1 (Evaluation / Gate / Spec Benchmark) -> Stage 2 (Foundational Substrate / Core Runtime) -> Stage 3 (Business / Consumer Alignment)`** (and by severity *within* each stage, rather than flat severity-only lists): how each breaks, `file:line`, and how to verify or mitigate.
 - **Cleared.** What you checked and why it is safe.
-- **Before merging.** The cheapest targeted test or repro that catches the real risk.
+- **Before merging.** The cheapest targeted test or repro that catches the real risk; order multi-step remediation `Stage 1 -> Stage 2 -> Stage 3`.
 
 ## Boundary & Stop Conditions
 

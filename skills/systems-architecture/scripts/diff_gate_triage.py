@@ -53,6 +53,7 @@ from _triage_lang_checks import (  # noqa: E402
     is_bare_nodiscard_call,
     is_benign_conditional_guard,
     is_guard_applicable,
+    is_thin_field_delegation,
     iter_callable_defs,
     py_silent_except_line,
     rust_discard_hit,
@@ -432,6 +433,7 @@ def analyze_repo(
                         and not fn_name.startswith("test_")
                         and not fn_name.lower().startswith("with_")
                         and fn_name.lower() not in BOILERPLATE_SYMBOLS
+                        and not is_thin_field_delegation(masked_lines, inline_test_lines, suffix, fn_name, close_ln)
                     ):
                         candidate_symbols.append((fn_name, rel, start_ln))
                 os_hits = [os_name for os_name, pat in MULTI_OS_PATTERNS.items() if pat.search(raw_text)]
@@ -655,8 +657,12 @@ def analyze_repo(
             m_lines, t_lines = _get_masked(rel)
             rel_suf = Path(rel).suffix.lower()
             ext_lns, tr_lns, _ = scan_rust_scopes(m_lines, t_lines) if rel_suf == ".rs" else (set(), set(), [])
-            for fn_name, start_ln, _close_ln, _cnt in iter_callable_defs(m_lines, t_lines, rel_suf, ext_lns):
-                if fn_name in candidate_names and start_ln not in tr_lns:
+            for fn_name, start_ln, close_ln, _cnt in iter_callable_defs(m_lines, t_lines, rel_suf, ext_lns):
+                if (
+                    fn_name in candidate_names
+                    and start_ln not in tr_lns
+                    and not is_thin_field_delegation(m_lines, t_lines, rel_suf, fn_name, close_ln)
+                ):
                     sym_locs[fn_name].append(f"{rel}:{start_ln}")
             for idx, text_line in enumerate(m_lines, 1):
                 if idx in t_lines or idx in ext_lns or idx in tr_lns:

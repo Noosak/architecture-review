@@ -469,6 +469,143 @@ class GoldenCanaryTest(unittest.TestCase):
             cg01_evs = " | ".join(item["reason"] for item in pos["triggered_gates"].get("CG-01", []))
             self.assertIn("pub(super)/pub(in ...) field exposure (6 fields)", cg01_evs, f"missing CG-01 heavy struct: {cg01_evs}")
 
+    def test_cg02_thin_field_delegation_paired(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            _init_repo(repo)
+            (repo / "src").mkdir()
+            _git(repo, "commit", "--allow-empty", "-m", "base")
+
+            (repo / "src" / "inner.rs").write_text(
+                "\n".join([
+                    "pub struct Inner { bus: u32, dev: u32 }",
+                    "impl Inner {",
+                    "    pub fn checked_slot_id(&self) -> u32 {",
+                    "        (self.bus << 16) | self.dev",
+                    "    }",
+                    "}",
+                    *_pad_lines("// inner", 45),
+                ]) + "\n",
+                encoding="utf-8",
+                newline="\n",
+            )
+            (repo / "src" / "outer.rs").write_text(
+                "\n".join([
+                    "use crate::inner::Inner;",
+                    "pub struct Outer { inner: Inner }",
+                    "impl Outer {",
+                    "    pub fn checked_slot_id(&self) -> u32 {",
+                    "        self.inner.checked_slot_id()",
+                    "    }",
+                    "    pub fn fwd_plain_slot(&self, a: u32, b: &u32) -> u32 {",
+                    "        self.inner.fwd_plain_slot(a, b, self.inner.bus)",
+                    "    }",
+                    "}",
+                    *_pad_lines("// outer", 45),
+                ]) + "\n",
+                encoding="utf-8",
+                newline="\n",
+            )
+            (repo / "src" / "fwd_peer.rs").write_text(
+                "\n".join([
+                    "pub fn fwd_plain_slot(a: u32, b: &u32, c: u32) -> u32 { a + *b + c }",
+                    *_pad_lines("// fwd_peer", 50),
+                ]) + "\n",
+                encoding="utf-8",
+                newline="\n",
+            )
+            (repo / "src" / "py_wrap.py").write_text(
+                "\n".join([
+                    "class PyWrap:",
+                    "    def fwd_py_slot(self, bus, dev):",
+                    "        return self.inner.fwd_py_slot(bus, dev)",
+                    *_pad_lines("# py_wrap", 50),
+                ]) + "\n",
+                encoding="utf-8",
+                newline="\n",
+            )
+            (repo / "src" / "py_peer.py").write_text(
+                "\n".join([
+                    "def fwd_py_slot(bus, dev):",
+                    "    return (bus << 16) | dev",
+                    *_pad_lines("# py_peer", 50),
+                ]) + "\n",
+                encoding="utf-8",
+                newline="\n",
+            )
+            benign = _run_triage(repo)
+            self.assertNotIn(
+                "CG-02",
+                benign["triggered_gates"],
+                f"thin field delegation CG-02 false positive: {benign['triggered_gates']}",
+            )
+
+            (repo / "src" / "slot_a.rs").write_text(
+                "\n".join([
+                    "pub fn compute_slot_id(bus: u32, dev: u32) -> u32 { (bus << 16) | dev }",
+                    "pub fn calc_add_slot(&self, x: u32) -> u32 { self.inner.calc_add_slot(x + 1) }",
+                    "pub fn calc_unwrap_slot(&self, x: Option<u32>) -> u32 { self.inner.calc_unwrap_slot(x.unwrap_or(0)) }",
+                    *_pad_lines("// slot_a", 50),
+                ]) + "\n",
+                encoding="utf-8",
+                newline="\n",
+            )
+            (repo / "src" / "slot_b.rs").write_text(
+                "\n".join([
+                    "pub fn compute_slot_id(bus: u32, dev: u32) -> u32 { (bus << 16) | dev }",
+                    "pub fn calc_add_slot(x: u32) -> u32 { x + 2 }",
+                    "pub fn calc_unwrap_slot(x: u32) -> u32 { x }",
+                    *_pad_lines("// slot_b", 50),
+                ]) + "\n",
+                encoding="utf-8",
+                newline="\n",
+            )
+            (repo / "src" / "arg_tern_a.cpp").write_text(
+                "\n".join([
+                    "int Outer::calc_tern_slot(int c, int a, int b) { return this->inner->calc_tern_slot(c ? a : b); }",
+                    *_pad_lines("// tern_a", 50),
+                ]) + "\n",
+                encoding="utf-8",
+                newline="\n",
+            )
+            (repo / "src" / "arg_tern_b.cpp").write_text(
+                "\n".join([
+                    "int Inner::calc_tern_slot(int x) { return x; }",
+                    *_pad_lines("// tern_b", 50),
+                ]) + "\n",
+                encoding="utf-8",
+                newline="\n",
+            )
+            (repo / "src" / "arg_py_a.py").write_text(
+                "\n".join([
+                    "class PyArgWrap:",
+                    "    def calc_py_slot(self, x):",
+                    "        return self.inner.calc_py_slot(x or 0)",
+                    *_pad_lines("# py_arg_a", 50),
+                ]) + "\n",
+                encoding="utf-8",
+                newline="\n",
+            )
+            (repo / "src" / "arg_py_b.py").write_text(
+                "\n".join([
+                    "def calc_py_slot(x):",
+                    "    return x",
+                    *_pad_lines("# py_arg_b", 50),
+                ]) + "\n",
+                encoding="utf-8",
+                newline="\n",
+            )
+            pos = _run_triage(repo)
+            cg02_evs = " | ".join(item["reason"] for item in pos["triggered_gates"].get("CG-02", []))
+            for expected_sym in (
+                "compute_slot_id",
+                "calc_add_slot",
+                "calc_unwrap_slot",
+                "calc_tern_slot",
+                "calc_py_slot",
+            ):
+                self.assertIn(expected_sym, cg02_evs, f"missing CG-02 for {expected_sym}: {cg02_evs}")
+
 
 if __name__ == "__main__":
     unittest.main()

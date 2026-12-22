@@ -26,6 +26,10 @@
    - Workspace `AGENTS.md`/`GEMINI.md` overrides **conflicting clauses only**; `CG-01`..`CG-18` and `Gate Receipt` apply additively.
 4. **Waves, Parallel Modes & Escalation**:
    - Run multi-step work in bottom-up waves with local-only checkpoint commits (no unapproved push).
+   - **Default 3-Stage Modification Order** (apply unprompted across gates/specs, core substrates, and upper consumers):
+     - `Stage 1 — Evaluation & Gate Benchmark`: calibrate rules, triage/lint detectors, `DAG`/`Z3`/`TLA+` specs, and test/bench harnesses (falsify/dogfood before judging code).
+     - `Stage 2 — Foundational Substrate`: harden shared core libs, PAL/FFI, transport, and runtime layers; seal with full gates and a verified commit/version checkpoint before touching consumers.
+     - `Stage 3 — Business Alignment`: migrate upper domain logic, adapters, CLI/GUI, and workflows onto the sealed substrate.
    - Briefs freeze symmetric lifecycles (`acquire/connect <-> release/isolate/finally`), scope (`1-3` files), and 1-cmd gates.
    - Run parallel workers in isolated worktrees or shared-tree contract-frozen mode ("one freeze, four bans": freeze interface contract; ban overlapping files, unverified cross-worker assumptions, shared build/tmp dirs, skipping wave gates).
    - Delegate `>=4`-file/log exploration or side-checks to read-only subagents (`file:line` anchors); keep `1-2` file lookups inline.
@@ -37,7 +41,7 @@
 
 ## 3. Mandatory Pre-Commit Triage & Gate Receipt
 
-- `IF` code/manifest/spec/script/test edits -> `MUST` run `python3`/`python -B "<systems-architecture-skill-dir>/scripts/diff_gate_triage.py" --repo <repo>` pre-commit (`hooks.json`).
+- `IF` code/manifest/spec/script/test edits -> `MUST` run `python3`/`python -B "<systems-architecture-skill-dir>/scripts/diff_gate_triage.py" --repo <repo>` in a separate command prior to literal-path `git commit` (`hooks.json`: `PreToolUse` validates stamps pre-execution).
 - `<=1` `Required Domain Skill` and `<4` files:
   - `read_file` skill + `Paired Lifecycle Counterpart` inline and verify triggered `CG-*` slices (`completion-gate-checklist.md`).
 - `>=2` skills or `>=4` files:

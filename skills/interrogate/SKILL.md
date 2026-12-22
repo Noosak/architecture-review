@@ -50,6 +50,7 @@ When all reviewers return, merge findings that describe the same underlying issu
 Act as the lead reviewer — a pragmatic senior engineer, not a passive aggregator. Read `references/lead-judgment.md` and place every finding into one of four buckets with the source reviewer(s) and a one-line rationale:
 
 - **Act On**: Real issues affecting correctness, security, performance, or maintainability given the actual goals; would block shipping.
+  - Group and order `Act On` findings and multi-step remediations by **`Stage 1 (Evaluation / Gate / Spec Benchmark) -> Stage 2 (Foundational Substrate / Core Runtime) -> Stage 3 (Business / Consumer Alignment)`** (and by severity *within* each stage), rather than flat severity-only lists.
   - Tag **`[ESCALATE_TO_PLANNER]`** and stop patch loops when a finding requires: `(a)` `0->1` cross-layer/repo ADR or capacity redesign, `(b)` first-time TLA+/Z3 spec authoring or vacuity repair, `(c)` multi-physics/power/SI fault bisection without hardware proof, or `(d)` `>=2` non-converging rework rounds.
 - **Consider**: Legitimate tradeoffs worth the user's attention, but not obvious blockers.
 - **Noted**: Technically valid but low-impact or context-dependent right now.
@@ -65,7 +66,7 @@ Act as the lead reviewer — a pragmatic senior engineer, not a passive aggregat
 - Reviewer B ([model/role]): [N findings]
 
 ### Act On
-[Each: location, problem, which reviewer(s) raised it, why it matters.]
+[Group and order by `Stage 1 (Evaluation / Gate / Spec Benchmark) -> Stage 2 (Foundational Substrate / Core Runtime) -> Stage 3 (Business / Consumer Alignment)`, then severity within each stage. Each: location, problem, which reviewer(s) raised it, why it matters.]
 
 ### Consider
 [Each: location, problem, tradeoff.]

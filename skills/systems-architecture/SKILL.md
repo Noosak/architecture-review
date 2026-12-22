@@ -26,6 +26,7 @@ Before coding a new subsystem, protocol change, resource redesign, or cross-laye
 2. **Pre-split contract freeze & wave execution**:
    - Freeze shared lower-level interfaces (`1:1` owner per resource/state, profile visibility) before spawning parallel workstreams.
    - Execute multi-step changes in bottom-up waves with local-only checkpoint commits after each verified wave (never unapproved pushes).
+   - Enforce the **3-Stage Cross-System Wave Order**: `Stage 1: Evaluation & Gate Benchmark -> Stage 2: Foundational Substrate [sealed commit/version checkpoint] -> Stage 3: Business & Consumer Alignment`. Never co-mutate substrate and consumers concurrently before the substrate contract freezes and passes its gate matrix.
    - Prefer isolated worktrees (`Workspace: "share"|"branch"`) for concurrent edits/builds.
    - Use shared-tree contract-frozen parallel mode only under "one freeze, four bans": freeze interface contract upfront; ban overlapping files, unverified cross-worker assumptions, shared build/tmp dirs, and skipping wave verification.
 3. **Formal boundary pre-verification**: Verify layer DAG (`L0..LN`, `A ⊥ B`), Z3 bit-vector/bounds across all negotiated runtime granularities, and TLA+ concurrency (including epoch fencing and teardown drain ordering).

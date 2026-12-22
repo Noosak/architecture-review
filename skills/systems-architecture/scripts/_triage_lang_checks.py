@@ -43,6 +43,22 @@ _PY_NOOP_BODY_RE = re.compile(r"^\s*(?:pass|\.\.\.)\s*$")
 _PREV_TOK_RE = re.compile(r"::|[*&]|[A-Za-z_][A-Za-z0-9_]*|\S")
 _INIT_SEG_RE = re.compile(r"^(?:::)?[A-Za-z_][A-Za-z0-9_]*(?:::[A-Za-z_][A-Za-z0-9_]*)*")
 _C_TYPE_BAD_END = set(";{},):=")
+_DELEGATE_CTRL_KW_RE = re.compile(r"\b(?:if|else|match|for|while|loop|switch)\b")
+_DELEGATE_VALID_TAILS = frozenset({"", "?", ".await", ".await?"})
+_TRIVIAL_ARG_RE = re.compile(
+    r"(?:&\s*(?:mut\s+)?|\*\s*)?[A-Za-z_][A-Za-z0-9_]*(?:\s*(?:\.|->|::)\s*[A-Za-z_][A-Za-z0-9_]*)*"
+)
+
+
+def _delegation_args_are_trivial(raw_args: str) -> bool:
+    s = raw_args.strip()
+    if not s:
+        return True
+    if s.endswith(","):
+        s = s[:-1].strip()
+        if not s:
+            return False
+    return all(_TRIVIAL_ARG_RE.fullmatch(part.strip()) for part in s.split(","))
 
 
 def _skip_ws(text: str, pos: int) -> int:
@@ -448,3 +464,97 @@ def are_sibling_backend_peers(rel_a: str, rel_b: str) -> bool:
     if prefix.endswith(_BACKEND_PREFIX_ENDS) or prefix in {"pal", "osal", "hal", "backend", "driver", "port"}:
         return True
     return len(suf_a) == 1 and len(suf_b) == 1 and suf_a[0] in _BACKEND_TOKENS and suf_b[0] in _BACKEND_TOKENS
+
+
+def is_thin_field_delegation(
+    masked_lines: list[str],
+    inline_test_lines: set[int],
+    suffix: str,
+    fn_name: str,
+    close_paren_ln: int,
+) -> bool:
+    """Return True when a callable body is a single-statement field delegation to `fn_name`."""
+    if suffix == ".py":
+        def_indent = 0
+        for ln in range(close_paren_ln, max(0, close_paren_ln - 15), -1):
+            if FN_DEF_NAME_RE.match(masked_lines[ln - 1]):
+                line = masked_lines[ln - 1]
+                def_indent = len(line) - len(line.lstrip())
+                break
+        stmts: list[str] = []
+        for ln in range(close_paren_ln + 1, len(masked_lines) + 1):
+            if ln in inline_test_lines:
+                continue
+            raw = masked_lines[ln - 1]
+            s = raw.strip()
+            if not s:
+                continue
+            if (len(raw) - len(raw.lstrip())) <= def_indent:
+                break
+            stmts.append(s)
+            if len(stmts) >= 2:
+                return False
+        if len(stmts) != 1 or ";" in stmts[0] or _DELEGATE_CTRL_KW_RE.search(stmts[0]):
+            return False
+        py_re = re.compile(rf"^(?:return\s+)?self\.[A-Za-z_][A-Za-z0-9_.]*\.{re.escape(fn_name)}\s*\(")
+        m_py = py_re.match(stmts[0])
+        if not m_py:
+            return False
+        end_py = _skip_balanced(stmts[0], m_py.end() - 1, "(", ")")
+        return (
+            end_py != -1
+            and not stmts[0][end_py:].strip()
+            and _delegation_args_are_trivial(stmts[0][m_py.end() : end_py - 1])
+        )
+
+    if suffix != ".rs" and suffix not in C_SOURCE_EXTENSIONS:
+        return False
+
+    depth = 0
+    started = False
+    chunks: list[str] = []
+    seen = 0
+    ln = close_paren_ln
+    while ln <= len(masked_lines) and seen < 6:
+        if ln in inline_test_lines:
+            ln += 1
+            continue
+        seen += 1
+        for ch in masked_lines[ln - 1]:
+            if not started:
+                if ch == "{":
+                    started = True
+                    depth = 1
+                continue
+            if ch == "{":
+                depth += 1
+                chunks.append(ch)
+            elif ch == "}":
+                depth -= 1
+                if depth == 0:
+                    inner = "".join(chunks).strip()
+                    if inner.endswith(";"):
+                        inner = inner[:-1].strip()
+                    if not inner or ";" in inner or _DELEGATE_CTRL_KW_RE.search(inner):
+                        return False
+                    pat = re.compile(
+                        r"^(?:return\s+)?(?:self|this)\s*(?:\.|->)\s*[A-Za-z_][A-Za-z0-9_]*"
+                        r"(?:\s*\(\s*\))?(?:\s*(?:\.|->)\s*[A-Za-z_][A-Za-z0-9_]*(?:\s*\(\s*\))?)*"
+                        rf"\s*(?:\.|->)\s*{re.escape(fn_name)}\s*\("
+                    )
+                    m = pat.match(inner)
+                    if not m:
+                        return False
+                    end = _skip_balanced(inner, m.end() - 1, "(", ")")
+                    return (
+                        end != -1
+                        and inner[end:].strip() in _DELEGATE_VALID_TAILS
+                        and _delegation_args_are_trivial(inner[m.end() : end - 1])
+                    )
+                chunks.append(ch)
+            else:
+                chunks.append(ch)
+        if started:
+            chunks.append(" ")
+        ln += 1
+    return False
