@@ -14,13 +14,13 @@ The author's stated intent for this change:
 
 Review whether the code achieves this intent well. Do NOT question the intent itself. Assume the goal is correct and challenge the execution.
 
-## Mechanical Triage Output (`diff_gate_triage.py`)
+## Native Checks & Context
 
-{TRIAGE_OUTPUT}
+{CHECKS_OUTPUT}
 
 ## Mandatory Reviewer Grounding
 
-1. Verify every triggered `CG-*` signal in the triage output above at exact `file:line`.
+1. Verify every triggered defect or signal in the diff and checks above at exact `file:line`.
 2. Read (`read_file`) the `1–3` routed domain `SKILL.md` files matching the touched files, protocols, or test harnesses ({ROUTED_SKILL_PATHS}, or auto-matched from `<skills>`) before judging protocol, hardware, benchmark, or harness correctness — never rely on memory for multi-variant specs.
 3. Read full paired lifecycle functions (`acquire`/`init`/`connect` <-> `release`/`isolate`/`disconnect`/`finally`) in the touched files rather than reviewing diff hunks in isolation.
 4. Operate **strictly read-only** on the repository (`0` file edits, `0` `git add`/`commit`/`stash`/`checkout`, `0` in-tree temp/build artifacts; use OS `TEMP` if scratch output is unavoidable) so parallel reviewers never collide.

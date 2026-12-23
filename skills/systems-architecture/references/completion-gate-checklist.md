@@ -1,6 +1,6 @@
 # Per-Item Completion Gate Checklist (Canonical SSOT)
 
-Resolve `diff_gate_triage.py` from `<systems-architecture-skill-dir>/scripts/diff_gate_triage.py` (using `python3` or `python`), run `--repo <repo>`, verify every triggered gate below, and emit the **Gate Receipt** table. Skip only `[Exploratory]` spikes untouched by committed contracts, bounds, or lifecycle state.
+Inspect the project's `git diff` and native toolchain outputs, verify every triggered gate below, and summarize findings with `file:line` and dynamic `X/Y` evidence. Skip only `[Exploratory]` spikes untouched by committed contracts, bounds, or lifecycle state.
 
 ## A. Structural Cohesion, Ingress & Boundary Hygiene
 
@@ -47,7 +47,7 @@ Resolve `diff_gate_triage.py` from `<systems-architecture-skill-dir>/scripts/dif
 Paste and complete before `git commit` or reporting completion (`No Receipt = Gate Incomplete`):
 
 ```markdown
-### Gate Receipt (`diff_gate_triage.py`)
+### Gate Receipt
 | Gate | Verdict | Command / `file:line` Proof |
 | :--- | :--- | :--- |
 | CG-XX | PASS / UNVERIFIED | `<exact command output or symbol check>` |

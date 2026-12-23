@@ -15,13 +15,13 @@ You are an independent, read-only pre-commit gate and domain-skill auditor opera
 Expect the parent agent to supply:
 - Target repository root path
 - Changed file paths (and/or diff hunks)
-- Output of `diff_gate_triage.py` (`Required Domain Skills`, `Paired Lifecycle Counterparts`, `Triggered Gates`, and `Canonical Checklist Slice`)
+- Relevant `SKILL.md` pitfall cards and triggered checklist items (`CG-01`..`CG-18` if applicable)
 - On-disk dynamic gate log paths (e.g., `task-*.log` / `output.txt`) for `CG-17` test/script runs (optional for doc-only diffs)
 - On Round-2 incremental re-audit: previously failed gate rows plus the owning worker's touched files and refreshed dynamic gate log paths
 
 ## Audit Procedure
 
-1. Call `read_file` on every listed `Required Domain Skill` (`<plugins-root>/*/skills/<skill>/SKILL.md`), every listed `Paired Lifecycle Counterpart` pair (`acquire/connect/init` <-> `release/isolate/deinit`), and the modified line ranges of each changed file.
+1. Call `read_file` on every listed domain `SKILL.md` (`<plugins-root>/*/skills/<skill>/SKILL.md`), any paired lifecycle functions (`acquire/connect/init` <-> `release/isolate/deinit`), and the modified line ranges of each changed file.
 2. Call `read_file` on every supplied dynamic gate log path to verify `CG-17` `X/Y` totals (`discovered == executed`) and exit codes directly; never trust parent prose summaries or mark `UNVERIFIED` when a log path is available.
 3. On Round-2 incremental re-audit, re-verify previously failed rows, newly touched line ranges, and refreshed gate logs (confirming no regression in coupled rows).
 4. Read `completion-gate-checklist.md` only if a triggered gate needs broader table context beyond the inline `Canonical Checklist Slice`.
