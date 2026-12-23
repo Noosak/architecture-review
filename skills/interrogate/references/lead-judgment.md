@@ -50,7 +50,17 @@ Don't dismiss findings just because they're uncomfortable. The whole point of ad
 - You read the finding and think "...yeah, actually"
 
 Be especially careful about dismissing security findings and correctness bugs. These deserve more scrutiny even when they come from a single model.
-When a real finding triggers one of the 4 escalation boundaries, tag it **`[ESCALATE_TO_PLANNER]`** in `Act On` and halt local patch loops until the architecture or specification is updated:
+
+### Evolve vs. Seal Triage (Before Patching)
+
+Route a confirmed `Act On` finding to **`Act On — Evolve`** (stable IDs `E1..Ek`, handed to `systems-architecture` for intra-repo/module primitive or FSM upgrade) if ANY of these 3 triggers holds — do not wait for `>=2` failed rework rounds:
+- **Shared-primitive cluster**: `>=2` findings stem from the same fragile primitive or scattered boolean flags (e.g., stacked edge-triggered `Notify`, ad-hoc `io::ErrorKind` checks, repeated manual cleanup).
+- **Cross-layer leak / bypass stacking**: A local patch must pass state across layers or stack a 3rd special-case branch/flag onto a legacy primitive.
+- **Multi-site manual drift**: The same key invariant is manually maintained at `>=2` call sites and has already drifted or been missed.
+
+Single-site bugs on an already orthogonal primitive that hit none of the above stay in **`Act On — Seal`** (subject to `Premature Abstraction Warnings` above).
+
+Reserve **`[ESCALATE_TO_PLANNER]`** for heavier cross-repo or out-of-scope escalation (halt local patch loops until architecture/spec is updated):
 - `0->1` ADR/capacity redesign or unnegotiated rolling wire break;
 - first-time/vacuous formal spec repair;
 - multi-physics hardware fault bisection without measurements;

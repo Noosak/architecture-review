@@ -9,6 +9,7 @@ Spawn independent adversarial reviewers to challenge code changes, then synthesi
 
 ## Step 1. Scope
 Identify what to review: specific files/diff, or `git diff` / `git diff main...HEAD` for the changeset, plus surrounding callers/invariants/contracts needed to verify behavior.
+For independent submodules or long-lived branches, verify remote drift read-only (`git ls-remote --heads origin <branch>` vs `HEAD`, or mark `[Unverified]` if offline); never run `git fetch`/`pull`/`checkout` during review.
 
 ## Step 2. Intent
 Before spawning reviewers, state the intent in one clear paragraph from the user's message, commit messages, and code. Clarify with the user first if intent is ambiguous.
@@ -29,7 +30,8 @@ Merge duplicate findings and note which reviewer(s) raised each one. Independent
 
 ## Step 5. Lead Judgment
 Read `references/lead-judgment.md` and place every finding into one of four buckets with source reviewer(s) and a one-line rationale:
-- **Act On**: Real issues affecting correctness, security, performance, or maintainability; order remediations by `gate/spec -> substrate -> consumer` (and severity within each stage).
+- **Act On — Evolve** (omit if empty; hand off to `systems-architecture`): Structural clusters with stable IDs (`E1`, `E2`, ...), `file:line`, failure path, and violated invariant/weak primitive. Do NOT prescribe line-by-line local patches during discovery.
+- **Act On — Seal**: Local fixes where the owning primitive is sound and zero cross-layer state or bypass flags are added; order by `gate/spec -> substrate -> consumer` (severity within each stage).
 - **Consider**: Legitimate tradeoffs worth the user's attention, not obvious blockers.
 - **Noted**: Technically valid but low-impact right now.
 - **Dismissed**: Wrong, hypothetical, nitpicky, or missing context — explain why concisely.
@@ -37,7 +39,8 @@ Read `references/lead-judgment.md` and place every finding into one of four buck
 ## Output Format
 - **Intent** (one paragraph)
 - **Reviewers** (roles + finding counts)
-- **Act On** (grouped `gate/spec -> substrate -> consumer`; location, problem, reviewer(s), why it matters)
+- **Act On — Evolve** (omit if empty; `E1..Ek`: `file:line`, failure path, violated invariant/primitive, reviewer(s))
+- **Act On — Seal** (grouped `gate/spec -> substrate -> consumer`; location, problem, reviewer(s), why it matters)
 - **Consider** (location, problem, tradeoff)
 - **Noted** (brief list)
 - **Dismissed** (brief rationale)

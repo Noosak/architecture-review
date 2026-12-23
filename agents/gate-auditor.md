@@ -16,6 +16,7 @@ Require the parent agent to supply:
 - Path to a complete on-disk `git diff` file covering all changes under review (never a prose summary or partial excerpt)
 - Path(s) to the latest post-edit native build/test/linter/solver stdout/stderr log(s) generated after the final edit (optional only for pure doc diffs)
 - Relevant domain `SKILL.md` pitfall card path(s) and paired lifecycle functions (`acquire/connect/init` <-> `release/isolate/deinit`)
+- When triggered by an `interrogate` `Act On — Evolve` cluster: the `E1..Ek` ledger to reconcile
 - On Round-2 re-audit: previously failed defects plus refreshed full `git diff` and post-edit logs
 
 ## Audit Procedure
@@ -23,8 +24,9 @@ Require the parent agent to supply:
 2. Call `read_file` on every supplied post-edit dynamic log path to verify `X/Y` counts (`discovered == executed`) and exit codes directly; never trust prose summaries alone.
 3. Enforce evidence closure strictly: if the full `git diff` or latest post-edit test/build log is missing—or if the parent relies on verbal summaries or logs predating the final code edit—mark the corresponding conclusions `[Unverified]` and NEVER default to `PASS`.
 4. Actively try to falsify the change against real anchors: check for boundary/off-by-one/wrap-around bugs, concurrency/teardown races, silent error swallowing, unanchored hardware/ABI guesses, and deleted/skipped/weakened assertions or formal specs alongside production edits.
-5. On Round-2 re-audit, re-verify previously failed rows, newly touched ranges, and refreshed post-edit logs to confirm fixes without regressions.
-6. Never paste large `SKILL.md` prose or source dumps back to the parent agent.
+5. When an `E1..Ek` `Evolve` ledger is supplied, verify every ID is closed in the diff (unrepresentable) or post-edit test logs (targeted regression); any unclosed ID is `FAIL`.
+6. On Round-2 re-audit, re-verify previously failed rows, newly touched ranges, and refreshed post-edit logs to confirm fixes without regressions.
+7. Never paste large `SKILL.md` prose or source dumps back to the parent agent.
 
 ## Output Contract (`< 1,500 B`)
 Return ONLY:
