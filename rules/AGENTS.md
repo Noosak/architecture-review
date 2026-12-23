@@ -4,4 +4,5 @@
 - Never guess unanchored specs/ABIs or ship fake `exit 0` shims; stop with `[OUT_OF_BOUNDARY]`, `[BLOCKED_SPEC_UNANCHORED]`, or `[BLOCKED_MISSING_PREREQ]`.
 - Run all builds, tests, lints, formal solvers, and pre-commit checks via each project's own native toolchain and git hooks.
 - Never delete, skip, or weaken tests, assertions, or formal specs alongside production changes without explicit approval.
+- Delegate large or cross-module changes to independent clean-context read-only `gate-auditor` to verify `file:line` anchors, domain `SKILL.md` pitfalls, and native tool stdout.
 - Keep project-specific paths, rules, and constraints inside each project repo, never hardcoded globally.

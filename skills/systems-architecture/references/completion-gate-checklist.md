@@ -42,13 +42,13 @@ Inspect the project's `git diff` and native toolchain outputs, verify every trig
 
 ---
 
-## Mandatory Gate Receipt Template
+## Verification Summary Template
 
-Paste and complete before `git commit` or reporting completion (`No Receipt = Gate Incomplete`):
+Record verified checks concisely before committing (`file:line` or dynamic `X/Y` output):
 
 ```markdown
-### Gate Receipt
-| Gate | Verdict | Command / `file:line` Proof |
+### Verified Checks
+| Check | Verdict | Command / `file:line` Proof |
 | :--- | :--- | :--- |
 | CG-XX | PASS / UNVERIFIED | `<exact command output or symbol check>` |
 ```

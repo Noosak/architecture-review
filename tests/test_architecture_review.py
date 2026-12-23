@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Self-tests for slimmed architecture-review rules, pitfall cards, and decision log."""
+"""Self-tests for architecture-review rules, skills, gate-auditor, and decision log."""
 
 from __future__ import annotations
 
@@ -14,6 +14,7 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parent.parent
 LOG_PY = REPO_ROOT / "skills" / "show-me-your-work" / "scripts" / "log.py"
 AGENTS_MD = REPO_ROOT / "rules" / "AGENTS.md"
+AUDITOR_MD = REPO_ROOT / "agents" / "gate-auditor.md"
 
 REMOVED_PATHS = (
     "hooks.json",
@@ -26,7 +27,8 @@ REMOVED_PATHS = (
     "skills/systems-architecture/scripts/_triage_test_isolation.py",
     "skills/systems-architecture/scripts/diff_gate_triage.py",
 )
-STALE_REFS = ("agy-gate", "agy-formal", "diff_gate_triage.py", "audit-pack", "Mandatory Gate Receipt")
+STALE_REFS = ("agy-gate", "agy-formal", "diff_gate_triage.py", "audit-pack", "Mandatory Gate Receipt", "stamp.json")
+AUDITOR_STALE = ("diff_gate_triage", "stamp.json", "CG-01", "Gate Receipt", "completion-gate-checklist")
 
 
 def _load_log_module():
@@ -40,23 +42,30 @@ def _load_log_module():
 class ArchitectureReviewSelfTest(unittest.TestCase):
     def test_rules_budget_and_removed_hooks_and_scripts(self) -> None:
         raw = AGENTS_MD.read_bytes()
-        self.assertNotIn(b"\r\n", raw, "rules/AGENTS.md must use strict LF")
+        self.assertNotIn(b"\r", raw, "rules/AGENTS.md must use strict LF")
         self.assertLessEqual(len(raw), 1200, f"architecture-review rules/AGENTS.md too large: {len(raw)} B")
         text = raw.decode("utf-8")
+        self.assertIn("gate-auditor", text)
         for forbidden in STALE_REFS:
             self.assertNotIn(forbidden, text, f"stale reference '{forbidden}' in rules/AGENTS.md")
         for rel in REMOVED_PATHS:
             self.assertFalse((REPO_ROOT / rel).exists(), f"removed path still exists: {rel}")
 
-    def test_skills_pitfall_cards_and_lf(self) -> None:
+    def test_gate_auditor_clean_context_contract(self) -> None:
+        raw = AUDITOR_MD.read_bytes()
+        self.assertNotIn(b"\r", raw, "gate-auditor.md must use strict LF")
+        text = raw.decode("utf-8")
+        for dead in AUDITOR_STALE:
+            self.assertNotIn(dead, text, f"stale reference '{dead}' in gate-auditor.md")
+
+    def test_skills_frontmatter_lf_and_no_stale_refs(self) -> None:
         skills = sorted((REPO_ROOT / "skills").glob("*/SKILL.md"))
         self.assertEqual(len(skills), 6)
         for smd in skills:
             raw = smd.read_bytes()
-            self.assertNotIn(b"\r\n", raw, f"CRLF in {smd}")
+            self.assertNotIn(b"\r", raw, f"CR/CRLF in {smd}")
             text = raw.decode("utf-8")
-            self.assertIn("## Pitfalls & Red Lines", text, f"missing pitfall header in {smd}")
-            self.assertLessEqual(len(text.splitlines()), 40, f"SKILL.md too long: {smd}")
+            self.assertTrue(text.startswith("---\n") and "name:" in text and "description:" in text, smd)
             for dead in STALE_REFS:
                 self.assertNotIn(dead, text, f"stale reference '{dead}' in {smd}")
 

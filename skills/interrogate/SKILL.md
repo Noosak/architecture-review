@@ -1,20 +1,49 @@
 ---
 name: interrogate
-description: "Short pitfall card for adversarial code review to surface blind spots, contract weakening, and unanchored claims."
+description: "Run an adversarial multi-reviewer code review to stress-test changes and surface blind spots. Use for 'interrogate', 'adversarial review', 'challenge this', 'stress test this code', 'find blind spots', or 'tear this apart'."
 ---
 
-## Pitfalls & Red Lines
-- Stay strictly read-only during review (`0` repo edits or in-tree temp files).
-- Check whether tests, assertions, or formal specs were deleted or weakened alongside production changes.
-- Verify error handling preserves typed failure classes without silent `let _ =` discards or bare `is_err()` tests.
-- Challenge concurrency assumptions: lock/teardown ordering, stale epoch/ABA callbacks, partial `k/N` rollback, and unbounded queues.
-- Reject unanchored multi-variant hardware/protocol claims recalled from memory without spec/code proof.
-- Separate real blockers from stylistic nits; cite exact `file:line` and dynamic stdout.
+# Interrogate
 
-## Native Tools & Authoritative Sources
-- Native `git diff`, project compilers/tests/linters, and routed domain MCPs (`global-skill-router/kb_providers.json`).
-- Review rubric references: `references/reviewer-prompt.md`, `references/rubric.md`, `references/code-quality-review.md`, `references/lead-judgment.md`.
+Spawn independent adversarial reviewers to challenge code changes, then synthesize a pragmatic senior-engineer verdict. Do NOT auto-apply changes unless the user asks after seeing the verdict.
 
-## Stop Boundaries
-- Emit `[BLOCKED_SPEC_UNANCHORED]` when correctness depends on missing specs, datasheets, or captures.
-- Emit `[OUT_OF_BOUNDARY]` when review cannot substitute for solver proofs or live hardware runs.
+## Step 1. Scope
+Identify what to review: specific files/diff, or `git diff` / `git diff main...HEAD` for the changeset, plus surrounding callers/invariants/contracts needed to verify behavior.
+
+## Step 2. Intent
+Before spawning reviewers, state the intent in one clear paragraph from the user's message, commit messages, and code. Clarify with the user first if intent is ambiguous.
+
+## Step 3. Spawn Reviewers
+For large multi-subsystem audits (`>= 4` subsystems), shard read-only review across `3-4` disjoint domain/layer reviewers (`<= 5` modules per shard) plus `1` formal/build-gate reviewer.
+
+For focused diffs, launch 2 independent read-only reviewers in parallel (strictly read-only: `0` `git add`/`commit`/`stash`/`checkout`, `0` in-tree build outputs or temp files):
+- **Reviewer A (Deep correctness & architecture)**: `Model: "inherit"` — focus on invariants, concurrency/teardown/epoch safety, boundary contracts, and hot-path determinism.
+- **Reviewer B (Adversarial edge cases & regressions)**: `Model: "inherit"` by default — focus on regression paths, error-taxonomy preservation, input/security bounds, test falsifiability, and maintainability traps.
+
+Read `references/reviewer-prompt.md`, `references/rubric.md`, and `references/code-quality-review.md`, and pass each reviewer: the stated intent, diff or file contents, relevant native check output (`git diff`, compiler/test/solver logs), the `1-3` routed domain `SKILL.md` paths matching touched files, and both rubrics.
+
+**Optional Domain Lens (Cross-Boundary / Hot-Path Changes Only)**: Append a short check on (1) cross-repo wire/ABI compatibility, (2) bounded queues/allocations/memory budgets, and (3) anchored Z3/TLA+ invariants or `blast-radius` proof-ladder gaps.
+
+## Step 4. Synthesize
+Merge duplicate findings and note which reviewer(s) raised each one. Independent agreement across reviewers is the highest signal; note disagreements explicitly.
+
+## Step 5. Lead Judgment
+Read `references/lead-judgment.md` and place every finding into one of four buckets with source reviewer(s) and a one-line rationale:
+- **Act On**: Real issues affecting correctness, security, performance, or maintainability; order remediations by `gate/spec -> substrate -> consumer` (and severity within each stage).
+- **Consider**: Legitimate tradeoffs worth the user's attention, not obvious blockers.
+- **Noted**: Technically valid but low-impact right now.
+- **Dismissed**: Wrong, hypothetical, nitpicky, or missing context — explain why concisely.
+
+## Output Format
+- **Intent** (one paragraph)
+- **Reviewers** (roles + finding counts)
+- **Act On** (grouped `gate/spec -> substrate -> consumer`; location, problem, reviewer(s), why it matters)
+- **Consider** (location, problem, tradeoff)
+- **Noted** (brief list)
+- **Dismissed** (brief rationale)
+- **Agreement Map** (where reviewers agreed or diverged)
+
+## Boundary & Stop Conditions
+- **Out of boundary**: Read-only adversarial review cannot mutate target repos, run destructive hardware tests, or replace formal proofs and live measurements.
+- **Forbidden wrong defaults**: Never approve a diff by guessing multi-variant hardware/protocol specs from memory or prescribing local patches for broken cross-layer contracts.
+- **Fail-closed stop**: Emit `[BLOCKED_SPEC_UNANCHORED]` when correctness hinges on missing specs, datasheets, or captures, or `[OUT_OF_BOUNDARY]` for unverified hardware behavior.
