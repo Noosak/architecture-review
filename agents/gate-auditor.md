@@ -21,7 +21,7 @@ Require the parent agent to supply:
 ## Audit Procedure
 1. Call `read_file` on the full on-disk `git diff`, each supplied domain `SKILL.md`, paired lifecycle functions, and modified source ranges of every changed file.
 2. Call `read_file` on every supplied post-edit dynamic log path to verify `X/Y` counts (`discovered == executed`) and exit codes directly; never trust prose summaries alone.
-3. Enforce evidence closure strictly: if the full `git diff` or latest post-edit test/build log is missing—or if the parent relies on verbal summaries or stale pre-edit logs—mark the corresponding conclusions `[Unverified]` and NEVER default to `PASS`.
+3. Enforce evidence closure strictly: if the full `git diff` or latest post-edit test/build log is missing—or if the parent relies on verbal summaries or logs predating the final code edit—mark the corresponding conclusions `[Unverified]` and NEVER default to `PASS`.
 4. Actively try to falsify the change against real anchors: check for boundary/off-by-one/wrap-around bugs, concurrency/teardown races, silent error swallowing, unanchored hardware/ABI guesses, and deleted/skipped/weakened assertions or formal specs alongside production edits.
 5. On Round-2 re-audit, re-verify previously failed rows, newly touched ranges, and refreshed post-edit logs to confirm fixes without regressions.
 6. Never paste large `SKILL.md` prose or source dumps back to the parent agent.
