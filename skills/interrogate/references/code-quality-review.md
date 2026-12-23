@@ -22,10 +22,9 @@ Each dimension is stated once. Apply the ones that are relevant.
    Do not stop at "this could be a bit cleaner." Look for reframings that make whole branches, helpers, modes, conditionals, or layers disappear.
    Assume a "code judo" move is often available that uses the existing architecture more effectively and makes the change dramatically simpler. Delete complexity rather than rearranging it.
 
-1. **Evaluate >800L / >1kL growth through cohesion over raw line count.**
-   - Treat crossing `>800L` / `>1kL` as an advisory cohesion signal, not a mechanical split mandate: flag mixed responsibilities, umbrella headers, inline test bloat, or horizontal multi-backend conditional monoliths (`1 backend <-> 1 dedicated unit` under a thin contract).
-   - Pair anti-monolith with **anti-shallow-fragmentation**: extract large inline test blocks or zero-leak stateless codecs first.
-   - Explicitly forbid chopping one cohesive single-owner state machine into `<50L` micro-files, `pub(super)`/`pub(in ...)` field bags, or `>=8`-parameter helpers.
+1. **Evaluate file growth through cohesion over raw line count.**
+   - Flag mixed responsibilities, umbrella headers, inline test bloat, or horizontal multi-backend conditional monoliths (`1 backend <-> 1 dedicated unit` under a thin contract).
+   - Pair anti-monolith with **anti-shallow-fragmentation**: extract large inline test blocks or zero-leak stateless codecs first, and avoid chopping one cohesive single-owner state machine into fragmented micro-files, leaked field bags, or sprawling parameter lists.
 
 2. **Do not allow spaghetti growth in existing code.**
    Be suspicious of new ad-hoc conditionals, scattered special cases, or one-off branches inserted into unrelated flows. Treat "weird if statements in random places" as a design problem, not a style nit. Push the logic into a dedicated helper, state machine, or module instead of tangling an existing path.
