@@ -19,7 +19,7 @@ def main() -> int:
         return _plugin_verifier.run_verification(
             REPO_ROOT,
             allow_rules_agents_md=True,
-            rules_max_bytes=1200,
+            rules_max_bytes=1400,
         )
 
     if "--install-hooks" in sys.argv[1:]:

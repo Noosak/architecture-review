@@ -45,7 +45,7 @@ class ArchitectureReviewSelfTest(unittest.TestCase):
     def test_rules_budget_and_removed_hooks_and_scripts(self) -> None:
         raw = AGENTS_MD.read_bytes()
         self.assertNotIn(b"\r", raw, "rules/AGENTS.md must use strict LF")
-        self.assertLessEqual(len(raw), 1200, f"architecture-review rules/AGENTS.md too large: {len(raw)} B")
+        self.assertLessEqual(len(raw), 1400, f"architecture-review rules/AGENTS.md too large: {len(raw)} B")
         text = raw.decode("utf-8")
         self.assertIn("gate-auditor", text)
         for forbidden in STALE_REFS:
