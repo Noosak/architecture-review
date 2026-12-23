@@ -29,7 +29,7 @@ Read `references/reviewer-prompt.md`, `references/rubric.md`, and `references/co
 Merge duplicate findings and note which reviewer(s) raised each one. Independent agreement across reviewers is the highest signal; note disagreements explicitly.
 
 ## Step 5. Lead Judgment
-Read `references/lead-judgment.md` and place every finding into one of four buckets with source reviewer(s) and a one-line rationale:
+Read `references/lead-judgment.md` and place every finding into the buckets below with source reviewer(s) and a one-line rationale:
 - **Act On — Evolve** (omit if empty; hand off to `systems-architecture`): Structural clusters with stable IDs (`E1`, `E2`, ...), `file:line`, failure path, and violated invariant/weak primitive. Do NOT prescribe line-by-line local patches during discovery.
 - **Act On — Seal**: Local fixes where the owning primitive is sound and zero cross-layer state or bypass flags are added; order by `gate/spec -> substrate -> consumer` (severity within each stage).
 - **Consider**: Legitimate tradeoffs worth the user's attention, not obvious blockers.
