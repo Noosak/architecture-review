@@ -21,7 +21,8 @@ Do not trust persuasive prose alone. Push each fact the change's safety depends 
 3. **Look where grep stops.**
    - Inspect library source/pinned versions, lifecycle/teardown ordering, partial-init `k/N` reverse rollback without clobbering siblings, and concurrency/locking.
    - Check decoupled IPC or rolling device-host capability negotiation, persisted header formats (`magic/version/length/integrity`), cross-boundary error-class consumers, feature flags, and multi-hop callers.
-   - Check forwarding wrappers omitting defaulted methods, variant dispatch missing cases, same-executor blocking deadlocks, self-clobbering guard resets, stale-epoch handle/slot ABA, premature teardown freeing before drain, wall-clock timeout regressions, lossy overwrite on discrete control channels, silent `let _ =` discards, symmetric mocks, bare `is_err()` / `sleep(...)` sync tests, and minimal dependency graph exclusions.
+   - Check forwarding wrappers omitting defaulted methods, variant dispatch missing cases, same-executor blocking deadlocks, self-clobbering guard resets, stale-epoch handle/slot ABA, and premature teardown freeing before drain.
+   - Check wall-clock timeout regressions, lossy overwrite on discrete control channels, silent `let _ =` discards, symmetric mocks, bare `is_err()` / `sleep(...)` sync tests, and minimal dependency graph exclusions.
 4. **Be honest about each risk.** Estimate likelihood and impact; keep confirmed risks separate from checked-and-cleared items. Cite real `file:line` references — never invent a caller or API.
 5. **Prove the key fact.** Run a targeted test, script, or real invocation and report the exact output.
 6. **Fan out for large changes.** Split independent risk angles across parallel read-only subagents and merge findings.

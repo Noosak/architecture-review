@@ -17,7 +17,7 @@ Single TSV file, one row per decision, single-line cells. Start from `references
 - **result**: Outcome state (`tests green`, `reverted`, `INCONCLUSIVE`, `open`, etc.).
 
 ## Logging a Row
-Use `python scripts/log.py <logfile> <phase> <decision> <why> <evidence> <result>` (Python 3, cross-process locking) or `scripts/log.sh` (POSIX shell). Both flatten tabs/newlines and prefix leading (or whitespace-indented) `=`, `+`, `-`, `@`, `|` with `'` to prevent spreadsheet formula injection.
+Use `python scripts/log.py <logfile> <phase> <decision> <why> <evidence> <result>` (Python 3, cross-process locking). It flattens tabs/newlines and prefixes leading (or whitespace-indented) `=`, `+`, `-`, `@`, `|` with `'` to prevent spreadsheet formula injection.
 
 Log real decision points and checkpoints (design fork, verifiable unit done, pivot/revert, blocker, gate fix) — not trivial commands. On resume in a new conversation, append a `start` row naming the conversation ID and prior timestamp range.
 

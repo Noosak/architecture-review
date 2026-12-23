@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import concurrent.futures
 import importlib.util
+import re
 import subprocess
 import sys
 import tempfile
@@ -20,6 +21,7 @@ REMOVED_PATHS = (
     "hooks.json",
     "scripts/diff_gate_triage.py",
     "scripts/pre_commit_hook_gate.py",
+    "skills/show-me-your-work/scripts/log.sh",
     "skills/systems-architecture/scripts/_code_masker.py",
     "skills/systems-architecture/scripts/_triage_lang_checks.py",
     "skills/systems-architecture/scripts/_triage_script_checks.py",
@@ -68,6 +70,18 @@ class ArchitectureReviewSelfTest(unittest.TestCase):
             self.assertTrue(text.startswith("---\n") and "name:" in text and "description:" in text, smd)
             for dead in STALE_REFS:
                 self.assertNotIn(dead, text, f"stale reference '{dead}' in {smd}")
+        for rel in ("skills/interrogate/references/rubric.md", "skills/systems-architecture/references/completion-gate-checklist.md"):
+            ref_txt = (REPO_ROOT / rel).read_text(encoding="utf-8")
+            self.assertEqual(re.findall(r"CG-\d\d", ref_txt), [], f"legacy CG code left in {rel}")
+        for rel in ("skills/systems-architecture/SKILL.md", "skills/production-readiness/SKILL.md", "skills/blast-radius/SKILL.md"):
+            body = (REPO_ROOT / rel).read_text(encoding="utf-8").split("\n---\n", 1)[1]
+            in_fence = False
+            for idx, ln in enumerate(body.splitlines(), 1):
+                if ln.lstrip().startswith("```"):
+                    in_fence = not in_fence
+                    continue
+                if not in_fence and not ln.lstrip().startswith("|"):
+                    self.assertLess(len(ln), 340, f"{rel} body line {idx} len={len(ln)} >= 340")
 
     def test_log_py_formula_escaping_and_concurrency(self) -> None:
         log_mod = _load_log_module()
