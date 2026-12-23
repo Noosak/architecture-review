@@ -20,7 +20,7 @@ Expect the parent agent to supply:
 
 ## Audit Procedure
 1. Call `read_file` on each listed domain `SKILL.md`, paired lifecycle functions, and modified line ranges of every changed file.
-2. Call `read_file` on every supplied dynamic log path to verify `X/Y` counts (`discovered == executed`) and exit codes directly; never trust prose summaries alone.
+2. Call `read_file` on every supplied dynamic log path to verify `X/Y` counts (`discovered == executed`) and exit codes directly; never trust prose summaries alone. If the parent omits dynamic log paths for claimed test/build passes, mark those claims `[Unverified]` rather than defaulting to `PASS`.
 3. On Round-2 re-audit, re-verify previously failed rows, newly touched ranges, and refreshed logs (confirming no regressions).
 4. Check code against real anchors: zero unanchored hardware/ABI guesses, zero silent error swallowing, zero weakened assertions alongside production edits, and clean teardown/bounds/clock invariants.
 5. Never paste large `SKILL.md` prose or source dumps back to the parent agent.

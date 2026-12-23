@@ -6,3 +6,4 @@
 - Never delete, skip, or weaken tests, assertions, or formal specs alongside production changes without explicit approval.
 - Delegate large or cross-module changes to independent clean-context read-only `gate-auditor` to verify `file:line` anchors, domain `SKILL.md` pitfalls, and native tool stdout.
 - Keep project-specific paths, rules, and constraints inside each project repo, never hardcoded globally.
+- Before building helper/gate tools, falsify local trust/privilege premises (no same-domain anti-cheat arms race); stop and question the premise if a helper nears 500 L or needs heavy parsers.
