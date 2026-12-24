@@ -1,6 +1,6 @@
 ---
 name: interrogate
-description: "Run an adversarial multi-reviewer code review to stress-test changes and surface blind spots. Use for 'interrogate', 'adversarial review', 'challenge this', 'stress test this code', 'find blind spots', or 'tear this apart'."
+description: "Run an adversarial multi-reviewer code review or deep defect audit to stress-test changes/codebases and surface blind spots. Use for 'interrogate', 'adversarial review', 'deep defect analysis/audit', 'codebase audit', 'challenge this', 'stress test this code', 'find blind spots', or 'tear this apart'."
 ---
 
 # Interrogate
@@ -16,7 +16,7 @@ Optional (large diffs / long sessions): run `python -B <plugins_root>/scripts/sk
 Before spawning reviewers, state the intent in one clear paragraph from the user's message, commit messages, and code. Clarify with the user first if intent is ambiguous.
 
 ## Step 3. Spawn Reviewers
-For large multi-subsystem audits (`>= 4` subsystems), shard read-only review across `3-4` disjoint domain/layer reviewers (`<= 5` modules per shard) plus `1` formal/build-gate reviewer.
+For large multi-subsystem audits (`>= 4` subsystems), shard read-only review across `3-4` disjoint domain/layer reviewers (`<= 5` modules per shard) plus `1` formal/build-gate reviewer. For Rust/C/C++ codebases, define a read-only MCP reviewer (`define_subagent` with `EnableMCPTools=true, EnableWriteTools=false`) so reviewers navigate via `serena`/`fw_context` and targeted line-range reads instead of using MCP-less `research` to whole-file read large sources.
 
 For focused diffs, launch 2 independent read-only reviewers in parallel (strictly read-only: `0` `git add`/`commit`/`stash`/`checkout`, `0` in-tree build outputs or temp files):
 - **Reviewer A (Deep correctness & architecture)**: `Model: "inherit"` — focus on invariants, concurrency/teardown/epoch safety, boundary contracts, and hot-path determinism.
