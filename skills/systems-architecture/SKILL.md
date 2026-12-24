@@ -25,8 +25,8 @@ Design for boundary purity, determinism, and provable failure modes **before** c
 ## 3. Layer Isolation, Seams & Error Hygiene
 - **Mechanism vs. domain**: Keep transport/framing substrates free of upper protocol semantics; peer adapters depend only on narrow contracts. Keep cross-OS lock reentrancy and multi-waiter event parity in PAL/HAL layers.
 - **Deep modules**: Aim for `1 capability <-> 1 deep module` and `1 backend <-> 1 file` behind a thin facade; reject `*common*`/`*misc*` sinks, multi-OS monoliths, and shallow fragmentation across pass-through files.
-- **Sans-I/O & native runners**: Isolate FSM/timer logic behind injectable clock/I/O seams (no `sleep(...)` sync). Use native runners (`nextest`/`cargo test --locked`, `CTest`, `pytest`/`unittest`), `127.0.0.1:0`, PID/TempDir isolation, and OS lock + `Baseline-Delta` teardown for HIL.
-- **Hygiene & errors**: Keep public headers free of forbidden siblings and raw config macros; verify minimal deps drop optional heavy crates. Ban silent wrapper drops, wildcard bypasses, and silent `let _ =`/empty `catch`; preserve error classes (`Transient/Busy`, `StaleEpoch`, `PermissionDenied`, `Unsupported`, `FatalFault`).
+- **Sans-I/O & native runners**: Isolate FSM/timer logic behind injectable clock/I/O seams (no `sleep(...)` sync). Use native runners (`nextest`/`cargo test --locked`, `CTest`, `pytest`/`unittest`), `127.0.0.1:0`, PID/TempDir isolation, and OS file lock + snapshot-and-restore cleanup (`post == baseline`) for HIL.
+- **Hygiene & errors**: Keep public headers free of peer-module includes and raw global config macros; verify minimal deps drop optional heavy crates. Ban silent wrapper drops, wildcard bypasses, and silent `let _ =`/empty `catch`; preserve error classes (`Transient/Busy`, `StaleEpoch`, `PermissionDenied`, `Unsupported`, `FatalFault`).
 
 ## 4. Concurrency, Timebases & Lifecycle Safety
 - **Control vs. data plane**: Pre-allocate rings/pools at init; keep hot paths free of per-packet heap alloc, formatting, control locks, and `O(N)` scans. Buffer framed I/O (`flush-before-idle`).
@@ -35,10 +35,10 @@ Design for boundary purity, determinism, and provable failure modes **before** c
 - **Epoch fencing**: Pair reusable slots, handles, timers, and session IDs with monotonic `generation`/`epoch` counters to drop stale completions without ABA corruption.
 - **Init rollback & Drain-Before-Free**: Reverse-unwind failed `k/N` init (`1..k-1`) without clobbering siblings. Ban orphan threads/external aborts; shut down strictly as **`Stop Admission -> Cancel -> Bounded Drain/Join -> Free`**.
   Prefer level-triggered cancellation (`watch`/`CancellationToken`); if using `Notify`, scope `pin!(notify.notified())` tightly.
-- **Retries & budgets**: One `RetryBudget` per causal chain, `enter != exit` hysteresis, inner waits `<` outer ceilings, symmetric R/W deadlines, `Service-vs-Wait` symmetry, and event-driven cancel (no polling loops).
+- **Retries & budgets**: One `RetryBudget` per causal chain, `enter != exit` hysteresis, inner waits `<` outer ceilings, symmetric R/W deadlines, consistent worker-processing vs. caller-wait timeouts, and event-driven cancel (no polling loops).
 
 ## 5. Wire Formats, Storage & ADRs
-1. **Internal co-deployed**: Migrate callers and delete legacy shims in one wave (`1:1` Extract-and-Retire; compile-time asserts for unavoidable mirrors).
+1. **Internal co-deployed**: Migrate callers to one canonical implementation and delete every legacy copy/shim in the same wave (compile-time asserts for unavoidable mirrors).
 2. **Decoupled IPC / rolling wire**: Version/capability negotiation, defined unknown-field/TLV behavior, fail-closed mismatch rejection.
 3. **Durable storage / NVM**: Pin endianness and `magic + version + length + CRC/hash` headers; commit atomically (`write-temp -> fsync -> atomic rename` or A/B slots) and test `v(N-1)` migration/rejection.
 4. **ADR (non-trivial forks)**: Context/data, `>= 2` options, decision, layer/invariant contract, risks, native verification commands.

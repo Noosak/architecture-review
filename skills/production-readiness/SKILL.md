@@ -9,7 +9,7 @@ Verify every applicable item against real code and dynamic runs — never mark r
 
 ## 1. Build, Optionality & Reproducible Release Artifacts
 - Verify release optimization flags, LTO/symbol stripping, locked dependencies (`Cargo.lock` / exact SDK pins), and zero reliance on debug-only `assert()` guards for safety.
-- Confirm target runtime ABI, CPU architecture, section budgets, negative separation of split binaries (no aliased/hardlinked copies), and minimal dependency closure excluding optional heavy crates.
+- Confirm target runtime ABI, CPU architecture, section budgets, distinct build outputs for separate-role binaries (no aliased/hardlinked copies), and minimal dependency closure excluding optional heavy crates.
 
 ## 2. Timebases, Hot-Path Determinism & Resource Hygiene
 - **Monotonic clocks & budget ordering**:
