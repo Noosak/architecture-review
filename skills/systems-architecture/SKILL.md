@@ -19,6 +19,7 @@ Design for boundary purity, determinism, and provable failure modes **before** c
 2. **Contract freeze**: Freeze lower-layer contracts (`1:1` resource owner) before parallelizing; build bottom-up (`spec -> substrate -> consumer`) in isolated or disjoint file sets.
 3. **Pre-checks**: Prove layer DAG (`Upper -> Lower`, `A ⊥ B`), Z3 bounds/wrap, and TLA+ teardown/rollback; run minimal experiments (`benchmark-checklist`) on quantitative forks.
 4. **Adversarial ledger closure**: When evolution is triggered by an `interrogate` `Act On — Evolve` cluster (`E1..Ek`), close every ID before shipping by proving it is unrepresentable by type/boundary or covered by a fail-before/pass-after regression test.
+5. **Anti-patch evolution**: When a fix hits `>=2` sibling defects, adds state/bool flags, or duplicates multi-site rollback, reduce state dimensions (replace the fragile primitive so invalid states are unrepresentable) instead of layering additive guards.
 
 ## 3. Layer Isolation, Seams & Error Hygiene
 - **Mechanism vs. domain**: Keep transport/framing substrates free of upper protocol semantics; peer adapters depend only on narrow contracts. Keep cross-OS lock reentrancy and multi-waiter event parity in PAL/HAL layers.
