@@ -10,6 +10,7 @@ Spawn independent adversarial reviewers to challenge code changes, then synthesi
 ## Step 1. Scope
 Identify what to review: specific files/diff, or `git diff` / `git diff main...HEAD` for the changeset, plus surrounding callers/invariants/contracts needed to verify behavior.
 For independent submodules or long-lived branches, verify remote drift read-only (`git ls-remote --heads origin <branch>` vs `HEAD`, or mark `[Unverified]` if offline); never run `git fetch`/`pull`/`checkout` during review.
+Optional (large diffs / long sessions): run `python -B <plugins_root>/scripts/skill_recall.py --git-diff <repo>` to refresh Top-3 relevant cross-domain pitfalls into recency context before judging (fail-soft when offline; never blocks).
 
 ## Step 2. Intent
 Before spawning reviewers, state the intent in one clear paragraph from the user's message, commit messages, and code. Clarify with the user first if intent is ambiguous.
