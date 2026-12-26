@@ -16,7 +16,10 @@ Optional (large diffs / long sessions): run `python -B <plugins_root>/scripts/sk
 Before spawning reviewers, state the intent in one clear paragraph from the user's message, commit messages, and code. Clarify with the user first if intent is ambiguous.
 
 ## Step 3. Spawn Reviewers
-For large multi-subsystem audits (`>= 4` subsystems), shard read-only review across `3-4` disjoint domain/layer reviewers (`<= 5` modules per shard) plus `1` formal/build-gate reviewer. For Rust/C/C++ codebases, define a read-only MCP reviewer (`define_subagent` with `EnableMCPTools=true, EnableWriteTools=false`) so reviewers navigate via `serena`/`fw_context` and targeted line-range reads instead of using MCP-less `research` to whole-file read large sources.
+For large multi-subsystem or multi-repo audits (`>= 4` subsystems), do not shard purely by horizontal directory or single active caller:
+- Pair `3-4` narrow module/layer shards (`<= 5` modules per shard) with `1-2` orthogonal vertical-seam and external-consumer reviewers plus `1` formal/build-gate reviewer.
+- Vertical/consumer reviewers audit public library/trait/wire contracts across all exported variants (including branches unused by the local caller and real external peer/driver/silicon rules) and trace cross-thread/core/carrier lifecycles end-to-end.
+- For Rust/C/C++ codebases, define a read-only MCP reviewer (`define_subagent` with `EnableMCPTools=true, EnableWriteTools=false`) so reviewers navigate via `serena`/`fw_context` and targeted line-range reads instead of whole-file reading large sources.
 
 For focused diffs, launch 2 independent read-only reviewers in parallel (strictly read-only: `0` `git add`/`commit`/`stash`/`checkout`, `0` in-tree build outputs or temp files):
 - **Reviewer A (Deep correctness & architecture)**: `Model: "inherit"` — focus on invariants, concurrency/teardown/epoch safety, boundary contracts, and hot-path determinism.
@@ -36,6 +39,9 @@ Read `references/lead-judgment.md` and place every finding into the buckets belo
 - **Consider**: Legitimate tradeoffs worth the user's attention, not obvious blockers.
 - **Noted**: Technically valid but low-impact right now.
 - **Dismissed**: Wrong, hypothetical, nitpicky, or missing context — explain why concisely.
+
+When an audit produces cross-layer `Act On — Evolve` directions or a multi-wave plan (`>= 3` waves), falsify the proposed fixes and wave order before freezing them:
+- Verify that proposed directions do not break layer DAG, cross-core/ISR, or teardown invariants, and that every intermediate wave keeps submodule pointers, formal anchors, and co-sim binaries green.
 
 ## Output Format
 - **Intent** (one paragraph)
