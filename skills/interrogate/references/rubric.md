@@ -23,6 +23,7 @@ Apply whichever lenses fit the diff; align detailed lifecycle and build checks w
 
 ## Verification
 - **Sans-I/O & falsifiable oracles**: deterministic clocks/vectors (no `sleep(...)` sync), exact error assertions (never bare `is_err()`), end-of-test conservation (`active_leases == 0`, `bytes_sent == bytes_verified`), and shared real fixtures.
+- **Realistic external samples (anti-fixture drift)**: pair synthetic unit tests with realistic external payloads/layouts — real toolchain merged binary segments, zero-padded/aligned wire sizes, raw OS/driver error codes and struct layouts (not high-level mock enums), and exhaustive response-validator coverage across all supported opcodes.
 - **Matrix & anti-hallucination**: minimal-profile dep exclusion, distinct split artifacts, touched features/targets/scripts actually executed (`[Unverified Modified Target]`/`[Unverified Target Branch]` if skipped); flag unanchored register/pin/ABI guesses (`[BLOCKED_SPEC_UNANCHORED]`), mock substitutes for missing solvers/hardware, and `exit 0` fake passes.
 
 ## Complexity & Security

@@ -11,19 +11,16 @@ Verify every applicable item against real code and dynamic runs — never mark r
 - Verify release optimization flags, LTO/symbol stripping, locked dependencies (`Cargo.lock` / exact SDK pins), and zero reliance on debug-only `assert()` guards for safety.
 - Confirm target runtime ABI, CPU architecture, section budgets, distinct build outputs for separate-role binaries (no aliased/hardlinked copies), and minimal dependency closure excluding optional heavy crates.
 
-## 2. Timebases, Hot-Path Determinism & Resource Hygiene
-- **Monotonic clocks & budget ordering**:
-  - Every timeout, lease, watchdog, and backoff uses a local monotonic clock (never wall-clock time or unaligned cross-clock timestamp subtraction) and stays strictly below enclosing health/lease ceilings.
-  - Bind symmetric configurable `write_timeout` alongside `read_timeout`, use `0-Hz` event-driven cancellation (no `<= 250ms` timeout-polling), and offload slow work to cancellable async tasks.
-- **Hot-path determinism & bounded backpressure**:
-  - Pre-allocate fixed data-plane rings/pools (zero hot-path heap alloc/format/locks); coalesce framed I/O (buffered read + burst `flush-before-idle`); scale `1-to-N` via `O(1)` reactor or bounded `M`-worker pool + cached OS handles.
-  - Never put `drop-oldest`/`drop-newest` on discrete control channels; increment explicit discontinuity/drop counters on lossy streams; cap retries (`RetryBudget`), per-byte parsing work, and partial-frame holds.
-- **Churn, epoch fencing & teardown drain**: Unwind failed step `k/N` init (`1..k-1`) without clobbering siblings; fence reusable slots/handles with monotonic `generation`/`epoch` IDs against late callbacks; ban detached threads and shut down strictly as `Stop Admission -> Cancel -> Bounded Drain/Join -> Free Pools`.
+## 2. Runtime Determinism, Clocks & Lifecycle
+Release sign-off confirms the `systems-architecture` (§3–§4) invariants hold in built code and dynamic runs:
+- **Clocks & budgets**: Local monotonic clocks only; inner waits `<` outer ceilings; symmetric configurable R/W deadlines; `0-Hz` event-driven cancel (no `<= 250ms` polling); slow work offloaded off hot paths.
+- **Hot-path & backpressure**: Fixed pre-allocated pools (zero hot-path heap/format/locks); coalesced framed I/O (`flush-before-idle`); bounded `1-to-N` scaling; no lossy overwrite on discrete control channels; drop/discontinuity counters on lossy rings; bounded `RetryBudget` and partial-frame holds.
+- **Init/teardown & fencing**: Reverse `k/N` init rollback; monotonic `generation`/`epoch` fencing on reusable handles/slots; zero detached threads; strict `Stop Admission -> Cancel -> Bounded Drain/Join -> Free Pools`.
 
-## 3. Fault Handling, Compatibility & Threat Alignment
-- **Parse-at-ingress & error preservation**: Validate untrusted wire/file/IPC inputs once at trust boundaries (`offset + len` overflow, bounds, path traversal); preserve typed error classes (`Transient/Busy`, `StaleEpoch`, `PermissionDenied`, `Unsupported`, `FatalFault`) without silent `let _ =` discards or panics.
-- **Threat-model proportionality**: Match security controls to declared tier requirements — never weaken enforced privilege isolation or bolt redundant auth state onto explicitly non-threat-modeled local/open paths.
-- **Crash-consistent storage & rolling wire contracts**: Commit persisted state atomically (`write-temp -> fsync -> atomic rename` or A/B slots + `magic/version/length/integrity` headers); negotiate versions fail-closed across decoupled IPC or cross-device wire peers.
+## 3. Faults, Compatibility & Threat Alignment
+Confirm `systems-architecture` (§1, §5) boundaries remain enforced:
+- **Ingress & errors**: Untrusted wire/file/IPC inputs validated once at boundaries (`offset + len`, bounds, traversal); typed error classes preserved with zero silent `let _ =` discards or panics.
+- **Threat & persistence**: Auth matches declared tier (no weakened isolation or phantom auth on exempt tiers); durable writes commit atomically with integrity headers; decoupled IPC/wire versions negotiate fail-closed.
 
 ## 4. Operational Boundaries & Observability
 - Run services with least privilege, restricted key/config permissions, intentional listener scopes, and zero leaked secrets/tokens in logs or errors.
