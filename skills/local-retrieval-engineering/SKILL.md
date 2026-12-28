@@ -38,9 +38,9 @@ Build deterministic, self-healing local retrieval tools (`~10^2..10^4` chunks) a
 
 ## 7. Local 9B Map-Reduce for Bulk Engineering Corpora
 - **Extract-first, non-think schema**: run 9B structured Map with thinking disabled (`temp=0`), no leading `relevant` boolean gate (`{"items": [...]}` with `relevant` derived in code), and evidence-first fields (`lines -> quote -> entity -> constraint -> value -> dimension -> severity`).
-- **Deterministic grounding without regex arms races**: reserve regex for formal syntax (`L<n>` lines, Markdown fences/tables); ground quotes via Unicode `isalnum()` normalization + bigram overlap, and filter Phase C keys semantically via Phase A batch embeddings rather than token/unit lookarounds.
+- **Deterministic grounding without regex arms races**: reserve regex for formal syntax (`L<n>` lines, Markdown fences/tables); ground `quote`/`value` via Unicode `isalnum()` bigrams + zero-regex `groupby`/`isdigit()` numeric runs, and filter Phase C keys via Phase A embeddings.
 - **Monotonic union & OS RW locking**: run single-topic Phase C on every matched `(section, sub_query)` pair (never mask a section via partial line overlap), guard GPU mounts with shared/exclusive OS locks (`LockFileEx`/`flock`), and `read_file` raw spans before sign-off.
-- **Engineering-file fit**: effective on bulk specs, datasheets, errata, ADRs, logs/dumps, BOMs, linker/config tables, and UI design tokens; for non-Markdown tables/logs add overlap + header carry-over as needed.
+- **Engineering-file fit**: effective on bulk specs, datasheets, errata, ADRs, logs/dumps, BOMs, linker/config tables, and UI design tokens; non-Markdown files use fixed line-chunking with `--overlap-lines` (add manual header carry-over if splitting huge tabular dumps).
 
 ## Boundary & Stop Conditions
 - **Scope**: Small-to-medium local corpora (`~10^2..10^4` chunks, flat binary/SQLite vectors, zero heavy server dependencies).
