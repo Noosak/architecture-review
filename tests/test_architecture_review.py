@@ -62,7 +62,7 @@ class ArchitectureReviewSelfTest(unittest.TestCase):
 
     def test_skills_frontmatter_lf_and_no_stale_refs(self) -> None:
         skills = sorted((REPO_ROOT / "skills").glob("*/SKILL.md"))
-        self.assertEqual(len(skills), 6)
+        self.assertEqual(len(skills), 7)
         for smd in skills:
             raw = smd.read_bytes()
             self.assertNotIn(b"\r", raw, f"CR/CRLF in {smd}")
@@ -73,7 +73,7 @@ class ArchitectureReviewSelfTest(unittest.TestCase):
         for rel in ("skills/interrogate/references/rubric.md", "skills/systems-architecture/references/completion-gate-checklist.md"):
             ref_txt = (REPO_ROOT / rel).read_text(encoding="utf-8")
             self.assertEqual(re.findall(r"CG-\d\d", ref_txt), [], f"legacy CG code left in {rel}")
-        for rel in ("skills/systems-architecture/SKILL.md", "skills/production-readiness/SKILL.md", "skills/blast-radius/SKILL.md"):
+        for rel in ("skills/systems-architecture/SKILL.md", "skills/production-readiness/SKILL.md", "skills/blast-radius/SKILL.md", "skills/local-retrieval-engineering/SKILL.md"):
             body = (REPO_ROOT / rel).read_text(encoding="utf-8").split("\n---\n", 1)[1]
             in_fence = False
             for idx, ln in enumerate(body.splitlines(), 1):

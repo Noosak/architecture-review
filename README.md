@@ -3,7 +3,7 @@
 A portable AI coding agent plugin bundling short domain pitfall cards and a minimal core policy:
 
 - `rules/AGENTS.md`: Compact (`<= 1,200` B) evidence, boundary, and native-toolchain policy.
-- `skills/*/SKILL.md`: Concise pitfall cards (`systems-architecture`, `production-readiness`, `interrogate`, `blast-radius`, `benchmark-checklist`, `show-me-your-work`).
+- `skills/*/SKILL.md`: Concise pitfall cards (`systems-architecture`, `production-readiness`, `interrogate`, `blast-radius`, `benchmark-checklist`, `show-me-your-work`, `local-retrieval-engineering`).
 - `agents/gate-auditor.md`: Clean-context read-only audit subagent.
 - `skills/show-me-your-work/scripts/log.py`: Append-only atomic TSV decision trail helper.
 
