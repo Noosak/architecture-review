@@ -20,7 +20,7 @@ Build deterministic, self-healing local retrieval tools (`~10^2..10^4` chunks) a
 - **Separate-channel fusion**: never concatenate a short user query into a multi-KB context blob (git diff, UI component tree, CSS/design-token dump, or CAD BOM/assembly tree). Embed query and context independently, L2-normalize both, and fuse with explicit intent dominating.
 - **Balanced multi-source summarization**: never slice only the first `K` characters of a multi-file input. Emit a compact `Files:`/`Parts:` summary header, deprioritize tests/snapshots/generated dumps behind primary artifacts, and allocate balanced per-source character budgets.
 - **Clean lexical source**: feed lexical scoring strictly from explicit external query tokens (or the `Files:`/`Parts:` summary header when no query is supplied), never from noisy long-body variable names or coordinates.
-- **Local 9B map-reduce**: On 100+ raw docs or huge logs/BOMs/component trees, run on-demand JIT 9B non-think (`temp=0`) via `scripts/local_map_reduce.py` / `local_recall_loop.py` (Map -> deterministic Reduce -> cloud synthesis -> `read_file` spans). Strict fail-fast (no downgrade); VRAM freed idle.
+- **Local 9B batch runner**: On 100+ raw docs or huge logs/BOMs/trees, run on-demand JIT 9B non-think (`temp=0`) via `scripts/local_map_reduce.py` / `local_recall_loop.py` with optional `--schema <item.json>` (JSONL + verbatim disk `source` backfill -> cloud synthesis + `read_file`). Strict fail-fast; VRAM freed idle.
 
 ## 4. Scale-Invariant, Non-Penalizing Hybrid Scoring
 - **Never discount semantic scores on long inputs**: avoid linear blends `a*sem + b*lex` (`a < 1`), which punish cross-modal queries (code diff vs. prose, BOM vs. design rule) whose lexical overlap approaches zero.
@@ -36,11 +36,11 @@ Build deterministic, self-healing local retrieval tools (`~10^2..10^4` chunks) a
 - Calibrate with two minimal eval sets before freezing config defaults: (a) **short precise intent queries** (`Hit@1`, `Hit@3`, `MRR`), and (b) **real long-context inputs + cross-domain negative probes** (verifying zero `[NO_HIT]` dropouts and zero cross-domain bleed).
 - Write offline unit tests covering noise stripping, cache schema invalidation, dual-channel dominance, scale-invariant IDF scoring, domain gating, and per-source diversity.
 
-## 7. Local 9B Map-Reduce for Bulk Engineering Corpora
-- **Extract-first, non-think schema**: run 9B structured Map with thinking disabled (`temp=0`), no leading `relevant` boolean gate (`{"items": [...]}` with `relevant` derived in code), and evidence-first fields (`lines -> quote -> entity -> constraint -> value -> dimension -> severity`).
-- **Deterministic grounding without regex arms races**: reserve regex for formal syntax (`L<n>` lines, Markdown fences/tables); ground `quote`/`value` via Unicode `isalnum()` bigrams + zero-regex `groupby`/`isdigit()` numeric runs, and filter Phase C keys via Phase A embeddings.
-- **Monotonic union & OS RW locking**: run single-topic Phase C on every matched `(section, sub_query)` pair (never mask a section via partial line overlap), guard GPU mounts with shared/exclusive OS locks (`LockFileEx`/`flock`), and `read_file` raw spans before sign-off.
-- **Engineering-file fit**: effective on bulk specs, datasheets, errata, ADRs, logs/dumps, BOMs, linker/config tables, and UI design tokens; non-Markdown files use fixed line-chunking with `--overlap-lines` (add manual header carry-over if splitting huge tabular dumps).
+## 7. Local 9B Mechanical Batch Engine for Bulk Engineering Corpora
+- **Separate mechanics from semantics**: keep local scripts purely mechanical (OS RW lock, single-flight HTTP, atomic cache, windowing, `L<a>-L<b>` bounds, verbatim disk `source` backfill, exact JSONL dedup); supply task semantics via `--goal`, `--schema <item.json>`, and `--system` instead of hardcoded ontologies or matrix renderers.
+- **No leading boolean gate & no linguistic policing**: run 9B non-think (`temp=0`) with `{"items": [...]}` (no `relevant` gate). Never write brittle quote/number/unit regex or `groupby` police — attaching verbatim disk `source` lines by validated line bounds guarantees zero fake evidence and zero false rejections.
+- **Monotonic union & OS RW locking**: re-query every matched `(chunk, sub_query)` pair via Phase C (never mask sections via partial line overlap), guard GPU mounts with shared/exclusive OS locks (`LockFileEx`/`flock`, per-UID, `O_NOFOLLOW`), and `read_file` raw spans before cloud sign-off.
+- **Engineering-file fit**: effective on bulk specs, datasheets, errata, ADRs, logs/dumps, BOMs, config tables, JSON, and UI tokens; `.md`/`.markdown` split by fenced-aware headings while non-Markdown files use overlapping line chunks (`--overlap-lines`).
 
 ## Boundary & Stop Conditions
 - **Scope**: Small-to-medium local corpora (`~10^2..10^4` chunks, flat binary/SQLite vectors, zero heavy server dependencies).
