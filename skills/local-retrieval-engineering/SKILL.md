@@ -20,7 +20,7 @@ Build deterministic, self-healing local retrieval tools (`~10^2..10^4` chunks) a
 - **Separate-channel fusion**: never concatenate a short user query into a multi-KB context blob (git diff, UI component tree, CSS/design-token dump, or CAD BOM/assembly tree). Embed query and context independently, L2-normalize both, and fuse with explicit intent dominating.
 - **Balanced multi-source summarization**: never slice only the first `K` characters of a multi-file input. Emit a compact `Files:`/`Parts:` summary header, deprioritize tests/snapshots/generated dumps behind primary artifacts, and allocate balanced per-source character budgets.
 - **Clean lexical source**: feed lexical scoring strictly from explicit external query tokens (or the `Files:`/`Parts:` summary header when no query is supplied), never from noisy long-body variable names or coordinates.
-- **Local 4B-8B map-reduce**: On 100+ raw docs or huge logs/BOMs/component trees, propose on-demand JIT-mounted 4B-8B via `scripts/local_map_reduce.py` (isolated Map -> deterministic matrix Reduce -> cloud synthesis -> `read_file` raw spans). Strict fail-fast (no downgrade; escalate 4B to 8B), VRAM freed when idle.
+- **Local 9B map-reduce**: On 100+ raw docs or huge logs/BOMs/component trees, run on-demand JIT 9B non-think (`temp=0`) via `scripts/local_map_reduce.py` / `local_recall_loop.py` (Map -> deterministic Reduce -> cloud synthesis -> `read_file` spans). Strict fail-fast (no downgrade); VRAM freed idle.
 
 ## 4. Scale-Invariant, Non-Penalizing Hybrid Scoring
 - **Never discount semantic scores on long inputs**: avoid linear blends `a*sem + b*lex` (`a < 1`), which punish cross-modal queries (code diff vs. prose, BOM vs. design rule) whose lexical overlap approaches zero.
