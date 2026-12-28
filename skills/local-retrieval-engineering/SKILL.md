@@ -36,7 +36,14 @@ Build deterministic, self-healing local retrieval tools (`~10^2..10^4` chunks) a
 - Calibrate with two minimal eval sets before freezing config defaults: (a) **short precise intent queries** (`Hit@1`, `Hit@3`, `MRR`), and (b) **real long-context inputs + cross-domain negative probes** (verifying zero `[NO_HIT]` dropouts and zero cross-domain bleed).
 - Write offline unit tests covering noise stripping, cache schema invalidation, dual-channel dominance, scale-invariant IDF scoring, domain gating, and per-source diversity.
 
+## 7. Local 9B Map-Reduce for Bulk Engineering Corpora
+- **Extract-first, non-think schema**: run 9B structured Map with thinking disabled (`temp=0`), no leading `relevant` boolean gate (`{"items": [...]}` with `relevant` derived in code), and evidence-first fields (`lines -> quote -> entity -> constraint -> value -> dimension -> severity`).
+- **Deterministic grounding without regex arms races**: reserve regex for formal syntax (`L<n>` lines, Markdown fences/tables); ground quotes via Unicode `isalnum()` normalization + bigram overlap, and filter Phase C keys semantically via Phase A batch embeddings rather than token/unit lookarounds.
+- **Monotonic union & OS RW locking**: run single-topic Phase C on every matched `(section, sub_query)` pair (never mask a section via partial line overlap), guard GPU mounts with shared/exclusive OS locks (`LockFileEx`/`flock`), and `read_file` raw spans before sign-off.
+- **Engineering-file fit**: effective on bulk specs, datasheets, errata, ADRs, logs/dumps, BOMs, linker/config tables, and UI design tokens; for non-Markdown tables/logs add overlap + header carry-over as needed.
+
 ## Boundary & Stop Conditions
 - **Scope**: Small-to-medium local corpora (`~10^2..10^4` chunks, flat binary/SQLite vectors, zero heavy server dependencies).
 - **Out of boundary**: Million-scale ANN/HNSW indices, distributed sharding, cross-encoder rerankers, or direct multimodal visual/3D-mesh geometric search — stop and adopt dedicated vector/multimodal infrastructure instead of scaling `O(N)` scans.
+- **Never replace deterministic code/formal tools**: Do not use sliding-window LLM scans for call graphs, macro/type/dataflow analysis, dependency DAG checks, or concurrency/arithmetic proofs; use native AST/LSP (`fw_context`, `serena`) and formal solvers (Z3, TLA+).
 - **Forbidden wrong defaults**: Concatenating short queries into multi-KB blobs, `< 1.0` linear semantic weights on long inputs, unversioned caches, or hardcoded project/domain names inside generic indexers.
