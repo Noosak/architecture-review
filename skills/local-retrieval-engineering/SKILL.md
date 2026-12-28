@@ -20,6 +20,7 @@ Build deterministic, self-healing local retrieval tools (`~10^2..10^4` chunks) a
 - **Separate-channel fusion**: never concatenate a short user query into a multi-KB context blob (git diff, UI component tree, CSS/design-token dump, or CAD BOM/assembly tree). Embed query and context independently, L2-normalize both, and fuse with explicit intent dominating.
 - **Balanced multi-source summarization**: never slice only the first `K` characters of a multi-file input. Emit a compact `Files:`/`Parts:` summary header, deprioritize tests/snapshots/generated dumps behind primary artifacts, and allocate balanced per-source character budgets.
 - **Clean lexical source**: feed lexical scoring strictly from explicit external query tokens (or the `Files:`/`Parts:` summary header when no query is supplied), never from noisy long-body variable names or coordinates.
+- **Local small-model preprocessing**: When ingesting 100+ unstructured docs (datasheets, design-system specs, CAD handbooks) or huge raw logs/BOMs/component trees, explicitly propose build-time or pre-query distillation via a local ~4B model instead of brute-forcing raw payloads through cloud tokens.
 
 ## 4. Scale-Invariant, Non-Penalizing Hybrid Scoring
 - **Never discount semantic scores on long inputs**: avoid linear blends `a*sem + b*lex` (`a < 1`), which punish cross-modal queries (code diff vs. prose, BOM vs. design rule) whose lexical overlap approaches zero.
