@@ -20,7 +20,7 @@ Build deterministic, self-healing local retrieval tools (`~10^2..10^4` chunks) a
 - **Separate-channel fusion**: never concatenate a short user query into a multi-KB context blob (git diff, UI component tree, CSS/design-token dump, or CAD BOM/assembly tree). Embed query and context independently, L2-normalize both, and fuse with explicit intent dominating.
 - **Balanced multi-source summarization**: never slice only the first `K` characters of a multi-file input. Emit a compact `Files:`/`Parts:` summary header, deprioritize tests/snapshots/generated dumps behind primary artifacts, and allocate balanced per-source character budgets.
 - **Clean lexical source**: feed lexical scoring strictly from explicit external query tokens (or the `Files:`/`Parts:` summary header when no query is supplied), never from noisy long-body variable names or coordinates.
-- **Local 9B batch runner**: Read `<= 200 KB` curated repo docs directly; on `100+` raw docs / `>= 500 KB` sparse logs/BOMs/trees, prefer embedding shortlist -> `read_file` first, and invoke on-demand 9B (`scripts/local_map_reduce.py` / `local_recall_loop.py`, `--window-chars <= 2500` on dense CJK tables) only when slices exceed context.
+- **Bulk raw-corpus shortlist**: Read `<= 200 KB` curated repo docs directly; on `100+` raw docs / `>= 500 KB` sparse manuals, logs, BOMs, or component trees, filter with deterministic `rg`/Python or optional 4B embedding shortlist -> direct `read_file` of the matched spans (skip slow serial local-LLM batch extraction).
 
 ## 4. Scale-Invariant, Non-Penalizing Hybrid Scoring
 - **Never discount semantic scores on long inputs**: avoid linear blends `a*sem + b*lex` (`a < 1`), which punish cross-modal queries (code diff vs. prose, BOM vs. design rule) whose lexical overlap approaches zero.
@@ -35,12 +35,6 @@ Build deterministic, self-healing local retrieval tools (`~10^2..10^4` chunks) a
 - Never copy magic thresholds, fusion weights, or caps blindly across new corpora or models.
 - Calibrate with two minimal eval sets before freezing config defaults: (a) **short precise intent queries** (`Hit@1`, `Hit@3`, `MRR`), and (b) **real long-context inputs + cross-domain negative probes** (verifying zero `[NO_HIT]` dropouts and zero cross-domain bleed).
 - Write offline unit tests covering noise stripping, cache schema invalidation, dual-channel dominance, scale-invariant IDF scoring, domain gating, and per-source diversity.
-
-## 7. Local 9B Mechanical Batch Engine for Bulk Engineering Corpora
-- **Separate mechanics from semantics**: keep local scripts purely mechanical (OS RW lock, single-flight HTTP, atomic cache, windowing, `L<a>-L<b>` bounds, verbatim disk `source` backfill, exact JSONL dedup); supply task semantics via `--goal`, `--schema <item.json>`, and `--system` instead of hardcoded ontologies or matrix renderers.
-- **No leading boolean gate & no linguistic policing**: run 9B non-think (`temp=0`) with `{"items": [...]}` (no `relevant` gate). Never write brittle quote/number/unit regex or `groupby` police — attaching verbatim disk `source` lines by validated line bounds guarantees zero fake evidence and zero false rejections.
-- **Monotonic union & OS RW locking**: re-query every matched `(chunk, sub_query)` pair via Phase C (never mask sections via partial line overlap), guard GPU mounts with shared/exclusive OS locks (`LockFileEx`/`flock`, per-UID, `O_NOFOLLOW`), and `read_file` raw spans before cloud sign-off.
-- **Engineering-file fit**: effective on bulk sparse specs, datasheets, errata, logs/dumps, BOMs, config tables, JSON, and UI tokens; skip 9B batch on `<= 200 KB` dense curated architecture docs (use direct `read_file`), and use `--window-chars <= 2500` on dense CJK tables. `.md`/`.markdown` split by fenced-aware headings.
 
 ## Boundary & Stop Conditions
 - **Scope**: Small-to-medium local corpora (`~10^2..10^4` chunks, flat binary/SQLite vectors, zero heavy server dependencies).
