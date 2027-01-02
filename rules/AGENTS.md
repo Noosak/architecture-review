@@ -1,11 +1,11 @@
-# Engineering Principles
+# Engineering Workflow & Principles
 
-- **Step 0**: Before source reads on non-trivial tasks, `read_file` 1-3 matching `SKILL.md`, pass to disjoint subagents (no duplicate full-repo reads), start final replies `Skills: [...]` (or `none`).
-- **Design-first**: On new subsystems, cross-module refactors, protocol/concurrency boundaries, or fixes with >=2 sibling bugs, new flags, or multi-site rollback: freeze contracts read-only, log `<=4`-line invariants to artifact `scratch/.task_anchor.md`, evolve weak primitives over guards.
-- **Topic branch**: Cut 1 short-lived branch per non-trivial task from `main`/`master` (`main...HEAD` diff); delete after merge.
-- Omit praise; anchor `[Committed]` to `file:line`, spec, or `X/Y` stdout; mark gaps `[Unverified]`.
-- Never guess unanchored specs/ABIs or ship fake `exit 0` shims; stop with `[OUT_OF_BOUNDARY]`, `[BLOCKED_SPEC_UNANCHORED]`, or `[BLOCKED_MISSING_PREREQ]`.
-- Run builds, tests, lints, solvers, and hooks via native toolchains; never delete, skip, or weaken tests/assertions/specs without approval.
-- Delegate large/cross-module edits to read-only `gate-auditor` with `git diff`, post-edit logs, and `SKILL.md`; close all defects.
-- Keep project-specific paths/rules inside each repo, never global.
-- Falsify local trust premises before building helpers/gates (no anti-cheat arms race); question helpers nearing 500 L or needing heavy parsers.
+Locate phase from issue/branch/anchor; `read_file` that phase's 1-3 `SKILL.md` before source reads (disjoint subagents, 0 duplicate repo reads); start replies `Skills: [...]` (or `none`).
+
+1. **Triage (`interrogate`)**: Local bug -> 2. On `>=2` sibling bugs, shadow state, or cracked base, map roots & split issues (`substrate -> hub -> consumer`) first.
+2. **Anchor (`tdd`, domain skill)**: Prove fail-before on unmodified code via real SDK/spec/binary truth; sync issue anchors first.
+3. **Design (`systems-architecture`, `formal-verification`)**: 1 branch (`main...HEAD`, delete on merge) per ownership unit; freeze `<=4`-line contract in `scratch/.task_anchor.md`.
+4. **Exec (lang/domain skill)**: Fail-before -> evolve primitive via native tools (no weakened tests/specs or fake `exit 0`). **Circuit-Breaker**: on lower bugs or cross-layer patch flags, STOP, revert, return to 1/2.
+5. **Audit & Unload (`blast-radius`, `gate-auditor`, `show-me-your-work`)**: Pass `git diff`, `.task_anchor.md`, post-edit logs, and `SKILL.md` to `gate-auditor`; fix all, merge, log, unload (`production-readiness` at release).
+
+Omit praise; anchor `[Committed]` to `file:line`/spec/`X/Y`; mark `[Unverified]`; stop: `[OUT_OF_BOUNDARY]`, `[BLOCKED_SPEC_UNANCHORED]`, `[BLOCKED_MISSING_PREREQ]`. Keep repo rules local; question `~500L`/parser helpers.

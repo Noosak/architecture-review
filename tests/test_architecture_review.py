@@ -48,6 +48,7 @@ class ArchitectureReviewSelfTest(unittest.TestCase):
         self.assertLessEqual(len(raw), 1400, f"architecture-review rules/AGENTS.md too large: {len(raw)} B")
         text = raw.decode("utf-8")
         self.assertIn("gate-auditor", text)
+        self.assertIn("Circuit-Breaker", text)
         for forbidden in STALE_REFS:
             self.assertNotIn(forbidden, text, f"stale reference '{forbidden}' in rules/AGENTS.md")
         for rel in REMOVED_PATHS:
@@ -57,8 +58,15 @@ class ArchitectureReviewSelfTest(unittest.TestCase):
         raw = AUDITOR_MD.read_bytes()
         self.assertNotIn(b"\r", raw, "gate-auditor.md must use strict LF")
         text = raw.decode("utf-8")
+        self.assertIn(".task_anchor.md", text)
         for dead in AUDITOR_STALE:
             self.assertNotIn(dead, text, f"stale reference '{dead}' in gate-auditor.md")
+
+    def test_interrogate_removes_self_blinding_rules(self) -> None:
+        reviewer_prompt = (REPO_ROOT / "skills" / "interrogate" / "references" / "reviewer-prompt.md").read_text(encoding="utf-8")
+        lead_judgment = (REPO_ROOT / "skills" / "interrogate" / "references" / "lead-judgment.md").read_text(encoding="utf-8")
+        self.assertNotIn("Do NOT question the intent itself", reviewer_prompt)
+        self.assertNotIn("Flagging patterns that are consistent with the rest of the codebase", lead_judgment)
 
     def test_skills_frontmatter_lf_and_no_stale_refs(self) -> None:
         skills = sorted((REPO_ROOT / "skills").glob("*/SKILL.md"))
@@ -73,7 +81,7 @@ class ArchitectureReviewSelfTest(unittest.TestCase):
         for rel in ("skills/interrogate/references/rubric.md", "skills/systems-architecture/references/completion-gate-checklist.md"):
             ref_txt = (REPO_ROOT / rel).read_text(encoding="utf-8")
             self.assertEqual(re.findall(r"CG-\d\d", ref_txt), [], f"legacy CG code left in {rel}")
-        for rel in ("skills/systems-architecture/SKILL.md", "skills/production-readiness/SKILL.md", "skills/blast-radius/SKILL.md", "skills/local-retrieval-engineering/SKILL.md"):
+        for rel in ("skills/systems-architecture/SKILL.md", "skills/interrogate/SKILL.md", "skills/production-readiness/SKILL.md", "skills/blast-radius/SKILL.md", "skills/local-retrieval-engineering/SKILL.md", "agents/gate-auditor.md"):
             body = (REPO_ROOT / rel).read_text(encoding="utf-8").split("\n---\n", 1)[1]
             in_fence = False
             for idx, ln in enumerate(body.splitlines(), 1):

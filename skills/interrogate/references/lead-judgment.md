@@ -33,12 +33,11 @@ This is the most common false positive in code review. A finding that amounts to
 
 ### Missing Context Signals
 
-Watch for findings that reveal the reviewer didn't understand the context:
-- Suggesting changes to code the author didn't write or modify
-- Flagging patterns that are consistent with the rest of the codebase (the reviewer just doesn't know that)
-- Recommending approaches that conflict with constraints you know about
+Watch for findings that genuinely miss external context:
+- Recommending approaches that conflict with verified external constraints you know about
+- Requesting unrelated refactors on untouched code that has no contract, caller, or lifecycle interaction with the change
 
-These are honest mistakes from reviewers working with limited information. Dismiss them gracefully.
+Do NOT dismiss a finding merely because it implicates untouched callers/peers broken by the diff's contract shift, or because "the rest of the codebase uses the same pattern" — a broken pattern repeated across the codebase is a systemic foundation defect (route to `Act On — Evolve` or `Act On — Split / Step-Back`).
 
 ## When Reviewers Are Right
 

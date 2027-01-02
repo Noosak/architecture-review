@@ -34,18 +34,20 @@ Merge duplicate findings and note which reviewer(s) raised each one. Independent
 
 ## Step 5. Lead Judgment
 Read `references/lead-judgment.md` and place every finding into the buckets below with source reviewer(s) and a one-line rationale:
-- **Act On — Evolve** (omit if empty; hand off to `systems-architecture`): Structural clusters with stable IDs (`E1`, `E2`, ...), `file:line`, failure path, and violated invariant/weak primitive. Do NOT prescribe line-by-line local patches during discovery.
-- **Act On — Seal**: Local fixes where the owning primitive is sound and zero cross-layer state or bypass flags are added; order by `gate/spec -> substrate -> consumer` (severity within each stage).
+- **Act On — Split / Step-Back (Foundation Cracked)** (omit if empty): When findings expose an unsound substrate or multi-module shadow state, halt upper patching, expand sibling root search, split bottom-up issues (`substrate -> hub -> consumer`), and route to Phase 2 empirical anchoring (`tdd`) with user alignment.
+- **Act On — Evolve** (omit if empty; hand off 1 ownership unit at a time to Phase 3 `systems-architecture` after Phase 2 fail-before confirmation): Structural clusters with stable IDs (`E1`, `E2`, ...), `file:line`, failure path, and violated invariant/weak primitive. Do NOT prescribe line-by-line local patches during discovery.
+- **Act On — Seal**: Local fixes where the owning primitive is sound and zero cross-layer state or bypass flags are added; order by `gate/spec -> substrate -> consumer` (severity within each stage) and route to Phase 2/4 (`tdd` fail-before -> fix).
 - **Consider**: Legitimate tradeoffs worth the user's attention, not obvious blockers.
 - **Noted**: Technically valid but low-impact right now.
 - **Dismissed**: Wrong, hypothetical, nitpicky, or missing context — explain why concisely.
 
-When an audit produces cross-layer `Act On — Evolve` directions or a multi-wave plan (`>= 3` waves), falsify the proposed fixes and wave order before freezing them:
-- Verify that proposed directions do not break layer DAG, cross-core/ISR, or teardown invariants, and that every intermediate wave keeps submodule pointers, formal anchors, and co-sim binaries green.
+When an audit produces cross-layer `Act On — Evolve` directions or a multi-slice roadmap (`>= 3` slices), falsify the dependency order before freezing it:
+- Verify that every slice targets one cohesive ownership unit (`substrate -> hub -> consumer`), does not break layer DAG, cross-core/ISR, or teardown invariants, and keeps submodule pointers, formal anchors, and co-sim binaries green.
 
 ## Output Format
 - **Intent** (one paragraph)
 - **Reviewers** (roles + finding counts)
+- **Act On — Split / Step-Back** (omit if empty; cracked substrate / sibling roots + ordered issue split)
 - **Act On — Evolve** (omit if empty; `E1..Ek`: `file:line`, failure path, violated invariant/primitive, reviewer(s))
 - **Act On — Seal** (grouped `gate/spec -> substrate -> consumer`; location, problem, reviewer(s), why it matters)
 - **Consider** (location, problem, tradeoff)
