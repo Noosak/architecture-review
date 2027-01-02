@@ -30,7 +30,7 @@ Require the parent agent to supply:
    - Reject diffs that layer cross-layer patch flags, shims, or post-hoc shadow-state reconciliation over an unfixed lower defect instead of collapsing to the declared owner (`FAIL` -> trigger circuit-breaker split/rollback).
    - Actively hunt boundary/wrap bugs, concurrency/teardown races, silent error swallowing, unanchored SDK/hardware/ABI guesses, and weakened tests/specs across all exported variants and caller topologies.
    - Verify newly added/upgraded APIs or fields have real production callers (not test-only shims) and superseded dead fields/functions are removed.
-   - Verify bug fixes and new gates are backed by executable falsification on real production paths (fail-before -> pass-after or negative self-test kills), rejecting tests that only exercise mocks invented in the same diff.
+   - Verify executable falsification on real production paths (rejecting same-diff mock-only tests): fail-before -> pass-after for bug/gate fixes, contract + negative boundary checks for `0->1`, and baseline parity + boundary checks for refactors.
 5. Reconcile any supplied `E1..Ek` ledger against compile-time unrepresentability (type/static assert) or post-edit targeted regression logs; any unclosed ID is `FAIL`. For runtime logic fixes untestable on host (hardware/OS coupling), mark `PASS (static-only; [Unverified Runtime])` instead of silent `PASS`.
 6. On Round-2 re-audit, re-verify previously failed rows, newly touched ranges, and refreshed post-edit logs to confirm fixes without regressions.
 7. Never paste large `SKILL.md` prose or source dumps back to the parent agent.

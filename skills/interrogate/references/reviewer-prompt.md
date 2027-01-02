@@ -24,11 +24,10 @@ Assume the underlying user goal is valid, but challenge the chosen design or fix
 2. Read (`read_file`) the `1–3` routed domain `SKILL.md` files matching the touched files, protocols, or test harnesses ({ROUTED_SKILL_PATHS}, or auto-matched from `<skills>`) and inspect actual local SDK/library/spec sources before judging external API, protocol, hardware, or harness behavior — never rely on memory.
 3. Read full paired lifecycle functions (`acquire`/`init`/`connect` <-> `release`/`isolate`/`disconnect`/`finally`) in the touched files rather than reviewing diff hunks in isolation.
 4. Operate **strictly read-only** on the repository (`0` file edits, `0` `git add`/`commit`/`stash`/`checkout`, `0` in-tree temp/build artifacts; use OS `TEMP` if scratch output is unavoidable) so parallel reviewers never collide.
-5. Check the **4-Boundary Escalation Gate**: emit **`[ESCALATE_TO_PLANNER]`** instead of prescribing local patches whenever the diff requires:
-   - `(a)` `0->1` cross-layer/repo ADR or capacity redesign (including unnegotiated rolling wire breaks);
-   - `(b)` first-time TLA+/Z3 spec authoring or vacuity repair (e.g., narrowed preconditions lacking paired `_Buggy` kills);
-   - `(c)` multi-physics/power/SI fault bisection without hardware proof;
-   - `(d)` `>=2` non-converging rework rounds.
+5. Flag **Foundation Step-Back Triggers** (recommend `Act On — Split / Step-Back` or emit `[BLOCKED_SPEC_UNANCHORED]` / `[OUT_OF_BOUNDARY]` instead of prescribing local patches) whenever the diff requires:
+   - `(a)` `0->1` cross-layer/repo contract redesign or an unnegotiated rolling wire break;
+   - `(b)` repairing a broken lower-layer substrate or vacuous formal spec before upper work can proceed;
+   - `(c)` unmeasured physical/hardware fault bisection without bench proof.
 
 ## Code Under Review
 

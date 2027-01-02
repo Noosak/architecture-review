@@ -21,6 +21,7 @@ For large multi-subsystem or multi-repo audits (`>= 4` subsystems), do not shard
 - Vertical/consumer reviewers audit public library/trait/wire contracts across all exported variants (including branches unused by the local caller and real external peer/driver/silicon rules) and trace cross-thread/core/carrier lifecycles end-to-end.
 - For Rust/C/C++ codebases, define a read-only MCP reviewer (`define_subagent` with `EnableMCPTools=true, EnableWriteTools=false`) so reviewers navigate via `serena`/`fw_context` and targeted line-range reads instead of whole-file reading large sources.
 
+For routine single-bug intake, triage on main without spawning reviewers; reserve multi-reviewer fan-out for explicit reviews/audits or `>= 2` sibling/tangled subsystems.
 For focused diffs, launch 2 independent read-only reviewers in parallel (strictly read-only: `0` `git add`/`commit`/`stash`/`checkout`, `0` in-tree build outputs or temp files):
 - **Reviewer A (Deep correctness & architecture)**: `Model: "inherit"` — focus on invariants, concurrency/teardown/epoch safety, boundary contracts, and hot-path determinism.
 - **Reviewer B (Adversarial edge cases & regressions)**: `Model: "inherit"` by default — focus on regression paths, error-taxonomy preservation, input/security bounds, test falsifiability, and maintainability traps.
@@ -58,4 +59,4 @@ When an audit produces cross-layer `Act On — Evolve` directions or a multi-sli
 ## Boundary & Stop Conditions
 - **Out of boundary**: Read-only adversarial review cannot mutate target repos, run destructive hardware tests, or replace formal proofs and live measurements.
 - **Forbidden wrong defaults**: Never approve a diff by guessing multi-variant hardware/protocol specs from memory or prescribing local patches for broken cross-layer contracts.
-- **Fail-closed stop**: Emit `[BLOCKED_SPEC_UNANCHORED]` when correctness hinges on missing specs, datasheets, or captures, or `[OUT_OF_BOUNDARY]` for unverified hardware behavior.
+- **Fail-closed stop**: Emit `[BLOCKED_SPEC_UNANCHORED]` when specs/datasheets/captures are missing, `[BLOCKED_MISSING_PREREQ]` when required tools/artifacts are unavailable, or `[OUT_OF_BOUNDARY]` for unverified hardware behavior.

@@ -9,10 +9,9 @@ Above all, be ambitious about code structure. Do not merely identify local clean
 Start from this baseline:
 
 > Perform a deep code quality audit of the current branch's changes.
-> Rethink how to structure / implement the changes to meaningfully improve code quality without impacting behavior.
-> Work to improve abstractions, modularity, reduce Spaghetti code, improve succinctness and legibility.
-> Be ambitious, if there is a clear path to improving the implementation that involves restructuring some of the codebase, go for it.
-> Be extremely thorough and rigorous. Measure twice, cut once.
+> Rethink how to structure / implement the changed flows to meaningfully improve code quality without impacting behavior.
+> Work to improve abstractions, modularity, reduce spaghetti code, and improve legibility in touched paths (flag untouched code only when directly implicated by the diff or requested by user intent).
+> Be thorough and rigorous. Measure twice, cut once.
 
 ## Dimensions
 
@@ -51,9 +50,9 @@ Prioritize structural code-quality regressions and missed simplifications first,
 ## Approval Bar
 
 Do not approve merely because behavior seems correct.
-Treat these as presumptive blockers unless justified:
-- retaining incidental complexity when a structural simplification exists;
-- tangling existing flows with ad-hoc branches or mixing unrelated responsibilities/backends in a single file (never block a cohesive single-owner state machine solely on line count);
+Treat these as presumptive blockers in the changed/implicated scope unless justified:
+- retaining incidental complexity introduced or worsened by the diff when a clear structural simplification exists;
+- tangling changed flows with ad-hoc branches or mixing unrelated responsibilities/backends in a single file (never block a cohesive single-owner state machine solely on line count);
 - scattering feature checks across shared code, adding speculative wrappers or cast-heavy contracts, or duplicating helpers / placing logic in the wrong layer.
 Leave explicit, actionable feedback pushing for a cleaner decomposition whenever any blocker holds.
 

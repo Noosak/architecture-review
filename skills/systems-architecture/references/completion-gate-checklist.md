@@ -1,11 +1,14 @@
-# Phase 3 Design Contract Self-Check
+# Task Anchor Contract & Phase 3->5 Lifecycle
 
-Use during Phase 3 (`systems-architecture`) to verify a single slice's boundary and ownership contracts before entering Phase 4 execution. Keep test-runner harnesses in `simulation-testing`/language skills and release packaging in `production-readiness`.
+Freeze a `<= 4`-line contract for each stateful, cross-module, or multi-slice unit before editing production code:
 
-| Contract Domain | Trigger | Required Architectural Invariant |
-| :--- | :--- | :--- |
-| Cohesion & SSOT | New module, split, or shared state | `1` capability `<-> 1` deep module; `1` fact = `1` authoritative owner (zero shadow copies or post-hoc reconciliation helpers); delete superseded copies `1:1`. |
-| Ingress & Compat | Wire/file/IPC, headers, storage, auth | Parse untrusted input once at ingress (`offset+len`, bounds, traversal); no forbidden sibling/macro leaks; fail-closed wire/IPC negotiation; atomic durable commits (`magic/version/length/integrity`); auth matches declared tier. |
-| Wrapper & Dispatch | Wrappers, enums, error returns | Forward defaulted methods explicitly; match variants exhaustively; preserve error classes (`Transient/Busy`, `StaleEpoch`, `PermissionDenied`, `Unsupported`, `FatalFault`) without silent discards. |
-| Lifecycle & Fencing | Init, detach, mode switch, reusable handles | Reverse `k/N` rollback; symmetric attribute restore on release/switch; level-triggered convergence (`desired != actual`) and **`Stop -> Cancel -> Drain/Join -> Free`**; monotonic `generation`/`epoch` fencing against ABA. |
-| Concurrency & Budgets | Hot paths, rings, clocks, retries | Zero hot-path heap/locks/`O(N)` scans; local monotonic clocks; publish credits after commit; ban lossy overwrite on reliable control; single `RetryBudget`, `enter != exit` hysteresis, inner `<` outer waits, `0-Hz` idle cancel. |
+1. **Owner & Scope**: `<single authoritative module/struct owning the state> | Out-of-bounds: <lower/peer layers>`
+2. **Delete (`Delta <= 0`)**: `<duplicate shadow fields, legacy shims, or post-hoc sync helpers removed; "none" on 0->1>`
+3. **Converge**: `<level-triggered invariant (desired != actual / Stop -> Cancel -> Drain -> Free) & symmetric restore pair>`
+4. **Falsify**: `<real-seam fail-before check (bugs/gates) or contract/negative + parity check (0->1/refactors) + native gate>`
+
+## Lifecycle
+- **Plan Mode (read-only)**: Include these 4 lines at the top of the plan handoff (do not edit files in read-only planning).
+- **Phase 4 Start**: Persist the 4 lines to `<artifactDir>/scratch/.task_anchor.md` (outside repo roots) before production edits.
+- **Phase 5 Audit**: Pass `<artifactDir>/scratch/.task_anchor.md` with `git diff` and post-edit logs to `gate-auditor`.
+- **Phase 5 Unload**: Delete `<artifactDir>/scratch/.task_anchor.md` after merge/PR and decision-log checkpoint so obsolete anchors never leak into later slices.

@@ -16,9 +16,10 @@ Design boundary purity, single state ownership, and provable failure modes for *
 
 ## 2. Phase 3 Gate (`Slice -> Ground -> Prove -> Freeze`)
 1. **Entry & single-ownership scope**: Enter only after lower-layer substrate blockers are closed (or split first on circuit-breaker).
-   Scope each slice to **1 cohesive ownership unit** (`scratch/.task_anchor.md` `<= 4` lines; check [completion-gate-checklist.md](./references/completion-gate-checklist.md)) with budgets and `1-to-N` scaling.
+   Scope each slice to **1 cohesive ownership unit** using the 4-line `.task_anchor.md` template in [completion-gate-checklist.md](./references/completion-gate-checklist.md) with budgets and `1-to-N` scaling.
 2. **Ground external boundaries**: Verify external SDK, RTOS, library, or protocol semantics against actual local source, compiled artifacts, or authoritative specs — never model memory.
-3. **Pre-checks**: Freeze lower-layer contracts (`1:1` owner) bottom-up (`spec -> substrate -> consumer`); prove layer DAG (`Upper -> Lower`, `A ⊥ B`), Z3 bounds/wrap, and TLA+ teardown/rollback (`formal-verification`), and run minimal experiments (`benchmark-checklist`) on quantitative forks.
+3. **Pre-checks**: Freeze lower-layer contracts (`1:1` owner) bottom-up (`spec -> substrate -> consumer`).
+   Run layer DAG (`Upper -> Lower`, `A ⊥ B`), Z3 bounds/wrap, TLA+ teardown/rollback (`formal-verification`), or minimal experiments (`benchmark-checklist`) when arithmetic, concurrent lifecycle, or quantitative forks are touched.
 4. **Anti-patch evolution**: When a fix hits `>=2` sibling defects, requires shadow state/bool flags, or duplicates multi-site rollback, collapse state dimensions to one authoritative owner instead of layering additive guards or post-hoc reconciliation helpers.
 5. **Adversarial ledger closure**: Close every `interrogate` `Act On — Evolve` ID (`E1..Ek`) by making invalid states unrepresentable by type/boundary or pairing it with a real-seam fail-before check.
 

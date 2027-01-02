@@ -59,11 +59,11 @@ Route a confirmed `Act On` finding to **`Act On — Evolve`** (stable IDs `E1..E
 
 Single-site bugs on an already orthogonal primitive that hit none of the above stay in **`Act On — Seal`** (subject to `Premature Abstraction Warnings` above).
 
-Reserve **`[ESCALATE_TO_PLANNER]`** for heavier cross-repo or out-of-scope escalation (halt local patch loops until architecture/spec is updated):
-- `0->1` ADR/capacity redesign or unnegotiated rolling wire break;
-- first-time/vacuous formal spec repair;
-- multi-physics hardware fault bisection without measurements;
-- `>=2` non-converging rework rounds.
+Route to **`Act On — Split / Step-Back`** (halt local patch loops, undo slice edits if needed, split bottom-up substrate issues, and align with the user) when:
+- `0->1` cross-layer/repo redesign or unnegotiated rolling wire break is required;
+- a broken lower substrate or vacuous formal spec blocks upper progress;
+- unmeasured hardware/physical behavior is blocking diagnosis (`[OUT_OF_BOUNDARY]`);
+- main/Lead observes `>=2` non-converging rework rounds.
 
 ## Verdict Calibration
 

@@ -49,6 +49,10 @@ class ArchitectureReviewSelfTest(unittest.TestCase):
         text = raw.decode("utf-8")
         self.assertIn("gate-auditor", text)
         self.assertIn("Circuit-Breaker", text)
+        self.assertIn("0->1", text)
+        self.assertIn("undo slice edits", text)
+        self.assertIn("rm `.task_anchor.md`", text)
+        self.assertNotIn("STOP, revert,", text)
         for forbidden in STALE_REFS:
             self.assertNotIn(forbidden, text, f"stale reference '{forbidden}' in rules/AGENTS.md")
         for rel in REMOVED_PATHS:
@@ -66,6 +70,7 @@ class ArchitectureReviewSelfTest(unittest.TestCase):
         reviewer_prompt = (REPO_ROOT / "skills" / "interrogate" / "references" / "reviewer-prompt.md").read_text(encoding="utf-8")
         lead_judgment = (REPO_ROOT / "skills" / "interrogate" / "references" / "lead-judgment.md").read_text(encoding="utf-8")
         self.assertNotIn("Do NOT question the intent itself", reviewer_prompt)
+        self.assertNotIn("[ESCALATE_TO_PLANNER]", reviewer_prompt)
         self.assertNotIn("Flagging patterns that are consistent with the rest of the codebase", lead_judgment)
 
     def test_skills_frontmatter_lf_and_no_stale_refs(self) -> None:
