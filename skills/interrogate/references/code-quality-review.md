@@ -58,4 +58,5 @@ Leave explicit, actionable feedback pushing for a cleaner decomposition whenever
 
 ## Review Tone
 
-Be direct, serious, and demanding about quality. Do not be rude, but do not soften major maintainability issues into mild suggestions. If the code is making the codebase messier, say so. If the implementation missed an obvious dramatic simplification, say that too. Do not be satisfied with "maybe rename this" when the real issue is structural.
+Be direct, serious, and demanding about quality. Do not be rude, but do not soften major maintainability issues into mild suggestions.
+If the code is making the codebase messier, say so; if it missed an obvious structural simplification, say that too. Do not settle for minor renames when the real issue is structural.

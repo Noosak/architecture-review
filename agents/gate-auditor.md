@@ -1,6 +1,6 @@
 ---
 name: gate-auditor
-description: Read-only independent cross-reviewer running in an isolated clean context to falsify changes against git diff, task anchor, domain pitfalls, and post-edit native tool logs.
+description: "Read-only independent cross-reviewer (`tools: [read_file]`) running in an isolated clean context to falsify changes against on-disk git diff, task anchor, domain pitfalls, and post-edit native tool log files."
 subagent: true
 mainAgent: false
 tools: [read_file]

@@ -51,8 +51,12 @@ class ArchitectureReviewSelfTest(unittest.TestCase):
         self.assertIn("Circuit-Breaker", text)
         self.assertIn("0->1", text)
         self.assertIn("undo slice edits", text)
-        self.assertIn("rm `.task_anchor.md`", text)
+        self.assertGreaterEqual(text.count("rm `.task_anchor.md`"), 2)
+        self.assertIn("on-disk", text)
         self.assertNotIn("STOP, revert,", text)
+        exec_line = next(ln for ln in text.splitlines() if ln.startswith("4. **Exec"))
+        self.assertIn("Cut branch", exec_line)
+        self.assertIn(".task_anchor.md", exec_line)
         for forbidden in STALE_REFS:
             self.assertNotIn(forbidden, text, f"stale reference '{forbidden}' in rules/AGENTS.md")
         for rel in REMOVED_PATHS:
@@ -62,6 +66,11 @@ class ArchitectureReviewSelfTest(unittest.TestCase):
         raw = AUDITOR_MD.read_bytes()
         self.assertNotIn(b"\r", raw, "gate-auditor.md must use strict LF")
         text = raw.decode("utf-8")
+        fm = text.split("\n---\n", 1)[0]
+        desc_line = next(ln for ln in fm.splitlines() if ln.startswith("description:"))
+        desc_val = desc_line.split(":", 1)[1].strip()
+        if ": " in desc_val:
+            self.assertTrue(desc_val.startswith('"') and desc_val.endswith('"'), desc_line)
         self.assertIn(".task_anchor.md", text)
         for dead in AUDITOR_STALE:
             self.assertNotIn(dead, text, f"stale reference '{dead}' in gate-auditor.md")
@@ -83,18 +92,29 @@ class ArchitectureReviewSelfTest(unittest.TestCase):
             self.assertTrue(text.startswith("---\n") and "name:" in text and "description:" in text, smd)
             for dead in STALE_REFS:
                 self.assertNotIn(dead, text, f"stale reference '{dead}' in {smd}")
-        for rel in ("skills/interrogate/references/rubric.md", "skills/systems-architecture/references/completion-gate-checklist.md"):
-            ref_txt = (REPO_ROOT / rel).read_text(encoding="utf-8")
-            self.assertEqual(re.findall(r"CG-\d\d", ref_txt), [], f"legacy CG code left in {rel}")
-        for rel in ("skills/systems-architecture/SKILL.md", "skills/interrogate/SKILL.md", "skills/production-readiness/SKILL.md", "skills/blast-radius/SKILL.md", "skills/local-retrieval-engineering/SKILL.md", "agents/gate-auditor.md"):
-            body = (REPO_ROOT / rel).read_text(encoding="utf-8").split("\n---\n", 1)[1]
+        ref_files = sorted((REPO_ROOT / "skills").glob("*/references/*.md"))
+        self.assertGreaterEqual(len(ref_files), 5)
+        for rf in ref_files:
+            raw = rf.read_bytes()
+            self.assertNotIn(b"\r", raw, f"CR/CRLF in {rf}")
+            ref_txt = raw.decode("utf-8")
+            self.assertEqual(re.findall(r"CG-\d\d", ref_txt), [], f"legacy CG code left in {rf}")
+            for dead in STALE_REFS:
+                self.assertNotIn(dead, ref_txt, f"stale reference '{dead}' in {rf}")
+        anchor_doc = (REPO_ROOT / "skills" / "systems-architecture" / "references" / "completion-gate-checklist.md").read_text(encoding="utf-8")
+        self.assertIn("Circuit-Breaker Abort", anchor_doc)
+        self.assertNotIn("parity check (0->1/refactors)", anchor_doc)
+        line_targets = list(skills) + list(ref_files) + [AUDITOR_MD]
+        for path in line_targets:
+            text = path.read_text(encoding="utf-8")
+            body = text.split("\n---\n", 1)[1] if text.startswith("---\n") else text
             in_fence = False
             for idx, ln in enumerate(body.splitlines(), 1):
                 if ln.lstrip().startswith("```"):
                     in_fence = not in_fence
                     continue
                 if not in_fence and not ln.lstrip().startswith("|"):
-                    self.assertLess(len(ln), 340, f"{rel} body line {idx} len={len(ln)} >= 340")
+                    self.assertLess(len(ln), 340, f"{path.relative_to(REPO_ROOT).as_posix()} body line {idx} len={len(ln)} >= 340")
 
     def test_log_py_formula_escaping_and_concurrency(self) -> None:
         log_mod = _load_log_module()

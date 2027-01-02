@@ -5,7 +5,8 @@ description: "Run an adversarial multi-reviewer code review or deep defect audit
 
 # Interrogate
 
-Spawn independent adversarial reviewers to challenge code changes, then synthesize a pragmatic senior-engineer verdict. Do NOT auto-apply changes unless the user asks after seeing the verdict.
+On explicit review/audit requests, spawn independent adversarial reviewers, emit the structured verdict below, and do NOT auto-apply changes unless asked.
+On Phase 1 implementation intake, single-item tasks over a sound base proceed directly to Phase 2/3 without reviewer fan-out; halt for user alignment only when `Split / Step-Back` triggers.
 
 ## Step 1. Scope
 Identify what to review: specific files/diff, or `git diff` / `git diff main...HEAD` for the changeset, plus surrounding callers/invariants/contracts needed to verify behavior.
